@@ -13,6 +13,7 @@ from PySide6.QtGui import QAction, QIcon
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
 from core.persistence.config import ConfigManager
+from core.utils import macos
 from core.utils.constants import APP_NAME, ICONS_DIR
 from core.utils.logger import get_logger
 from core.whtai import rules
@@ -39,15 +40,21 @@ class TrayController:
         self.on_react_now: Callable[[], None] | None = None
         self.on_exit: Callable[[], None] | None = None
 
-        icon_path = ICONS_DIR / "glitch.png"
-        icon = QIcon(str(icon_path)) if icon_path.exists() else QIcon()
-        self.tray = QSystemTrayIcon(icon)
+        self._app_icon = QIcon(str(ICONS_DIR / "glitch.png"))
+        self.tray = QSystemTrayIcon(self._tray_icon())
         self.tray.setToolTip(APP_NAME)
 
         self.menu = QMenu()
         self._build_menu()
         self.tray.setContextMenu(self.menu)
         self.tray.activated.connect(self._on_activated)
+
+    def _tray_icon(self) -> QIcon:
+        if not macos.IS_MACOS:
+            return self._app_icon
+        icon = QIcon(str(ICONS_DIR / "menubar.png"))
+        icon.setIsMask(True)  # macOS picks black or white to suit the menu bar
+        return icon
 
     # ----------------------------------------------------------------- menu
     def _build_menu(self) -> None:
@@ -199,7 +206,7 @@ class TrayController:
 
     def notify(self, title: str, message: str) -> None:
         if self.tray.isVisible():
-            self.tray.showMessage(title, message, self.tray.icon(), 4000)
+            self.tray.showMessage(title, message, self._app_icon, 4000)
 
     def set_pet_asleep(self, asleep: bool) -> None:
         self.action_wake.setEnabled(asleep)

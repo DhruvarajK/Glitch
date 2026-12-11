@@ -210,7 +210,7 @@ Glitch/
 ├── assets/
 │   ├── animations/          # Sprite sheets (PNG) and Aseprite frame definitions (JSON)
 │   │   └── animations.json  # Central animation manifest and playback registry
-│   ├── icons/               # Application and system tray icons (glitch.ico, glitch.png)
+│   ├── icons/               # glitch.svg and the app, tray and menu bar icons made from it
 │   └── sounds/              # WAV sound effects, one per cue
 ├── core/
 │   ├── ai/                  # LLM integration, conversation buffer, prompts, emotion parsing
@@ -237,6 +237,7 @@ Glitch/
 │   └── tray.py              # System tray integration and context menus
 ├── scripts/
 │   ├── build.py             # PyInstaller automated packaging script
+│   ├── make_icons.py        # Makes every icon size from assets/icons/glitch.svg
 │   └── validate_assets.py   # Asset integrity, frame dimension, and manifest linter
 ├── tests/                   # Automated pytest suite covering core subsystems
 ├── glitch.spec              # PyInstaller build specification

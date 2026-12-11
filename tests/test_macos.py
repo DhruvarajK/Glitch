@@ -5,6 +5,7 @@ Everything is fed fabricated system answers, so these run on any platform.
 from __future__ import annotations
 
 import plistlib
+import sys
 
 import pytest
 
@@ -113,3 +114,12 @@ def test_the_login_item_is_written_and_removed(tmp_path, monkeypatch):
     assert autostart.set_autostart(False)
     assert not autostart.is_autostart_enabled()
     assert autostart.set_autostart(False)  # already gone is not an error
+
+
+def test_the_menu_bar_icon_adapts_to_light_and_dark(qt_gui_app, tmp_path):
+    from core.persistence.config import ConfigManager
+    from ui.tray import TrayController
+
+    icon = TrayController(ConfigManager(tmp_path / "c.json")).tray.icon()
+    assert not icon.isNull()
+    assert icon.isMask() == (sys.platform == "darwin")
