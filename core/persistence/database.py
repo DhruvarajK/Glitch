@@ -17,7 +17,7 @@ from core.utils.logger import get_logger
 
 log = get_logger("database")
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS conversations (
@@ -78,6 +78,13 @@ CREATE TABLE IF NOT EXISTS activity (
     category  TEXT NOT NULL,
     seconds   REAL NOT NULL DEFAULT 0,
     PRIMARY KEY (day, category)
+);
+
+-- Small JSON documents a subsystem needs back after a restart.
+CREATE TABLE IF NOT EXISTS app_state (
+    name        TEXT PRIMARY KEY,
+    value       TEXT NOT NULL,
+    updated_at  TEXT NOT NULL
 );
 """
 
@@ -348,6 +355,22 @@ class Database:
 
     def clear_reminders(self) -> None:
         self._execute("DELETE FROM reminders")
+
+    # ------------------------------------------------------------- app state
+    def load_state(self, name: str) -> str | None:
+        rows = self._query("SELECT value FROM app_state WHERE name = ?", (name,))
+        return rows[0]["value"] if rows else None
+
+    def save_state(self, name: str, value: str) -> None:
+        self._execute(
+            "INSERT INTO app_state (name, value, updated_at) VALUES (?, ?, ?) "
+            "ON CONFLICT(name) DO UPDATE SET value = excluded.value, "
+            "updated_at = excluded.updated_at",
+            (name, value, _now()),
+        )
+
+    def delete_state(self, name: str) -> None:
+        self._execute("DELETE FROM app_state WHERE name = ?", (name,))
 
     # -------------------------------------------------------------- activity
     def add_activity(self, day: str, category: str, seconds: float) -> None:

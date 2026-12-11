@@ -91,6 +91,10 @@ class PetController:
         self._dragging = False
         self._standing_on: int | None = None
         self._moved = False
+        # Seconds the current reaction keeps repeating for.
+        self._emote_left = 0.0
+        # Stay where it is, so that buttons next to Glitch can be clicked.
+        self.hold_still = False
 
         self.screens.configuration_changed.connect(self._on_screens_changed)
         config.on_change(self._on_config_changed)
@@ -183,6 +187,7 @@ class PetController:
         self, state: PetState, *, force: bool = False, animation: str | None = None
     ) -> bool:
         # Read synchronously by _on_state_changed during the transition.
+        self._emote_left = 0.0
         self._pending_animation = animation
         changed = self.states.transition(state, force=force)
         self._pending_animation = None
@@ -214,13 +219,28 @@ class PetController:
     def react(self, animation: str | None = None) -> None:
         """Play a one-shot reaction and return to whatever came before."""
         name = animation or self.emotion.reaction_animation()
+        if self.state is PetState.REACTING:
+            # Not a change of state, so the new clip has to be started here.
+            self._emote_left = 0.0
+            self.states.refresh()
+            self.animation.play(name, force=True, restart=True)
+            return
         self.enter_state(PetState.REACTING, animation=name, force=True)
+
+    def emote(self, animation: str, seconds: float) -> None:
+        """React for a while: one pass of a clip is half a second, which is
+        easily missed by someone looking elsewhere."""
+        self.react(animation)
+        self._emote_left = min(seconds, MAX_TRANSIENT_SECONDS)
 
     def _on_animation_started(self, name: str) -> None:
         self.bus.emit(EventType.ANIMATION_STARTED, animation=name)
 
     def _on_animation_finished(self, name: str) -> None:
         self.bus.emit(EventType.ANIMATION_FINISHED, animation=name)
+        if self._emote_left > 0 and self.states.state is PetState.REACTING:
+            self.animation.play(name, force=True, restart=True)
+            return
         if self.states.state in TRANSIENT_STATES and not self.animation.spec.next_animation:
             self.states.transition(PetState.IDLE, force=True)
 
@@ -349,6 +369,15 @@ class PetController:
     def update(self, dt: float) -> None:
         before = (self.x, self.y)
         self.states.update(dt)
+        if self._emote_left > 0:
+            self._emote_left = max(0.0, self._emote_left - dt)
+            if (
+                self._emote_left == 0
+                and self.state is PetState.REACTING
+                and self.animation.spec.loop
+            ):
+                # A looping clip never finishes, so nothing else would end it.
+                self.enter_state(PetState.IDLE, force=True)
         if (
             self.state in TRANSIENT_STATES
             and self.states.time_in_state > MAX_TRANSIENT_SECONDS
@@ -359,7 +388,9 @@ class PetController:
         self.interaction.update(dt)
 
         if not self._dragging:
-            if self.state in BEHAVIOUR_STATES or self.state is PetState.SLEEPING:
+            if not self.hold_still and (
+                self.state in BEHAVIOUR_STATES or self.state is PetState.SLEEPING
+            ):
                 intent = self.behavior.update(dt, self.state, self.emotion.state)
                 if intent is not None:
                     self._apply_intent(intent)

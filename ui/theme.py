@@ -53,6 +53,13 @@ LIGHT = Theme(
 )
 
 
+def with_alpha(colour: QColor, alpha: int) -> QColor:
+    """A translucent copy. The palettes are shared, so never change them."""
+    copy = QColor(colour)
+    copy.setAlpha(alpha)
+    return copy
+
+
 def is_dark() -> bool:
     """True when the system is using a dark colour scheme."""
     app = QGuiApplication.instance()

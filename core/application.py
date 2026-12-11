@@ -34,9 +34,14 @@ from core.utils.constants import APP_NAME, BASE_PET_HEIGHT, DATA_DIR
 from core.utils.logger import get_logger
 from core.utils.sounds import SoundPlayer
 from core.utils.timers import Clock
+from core.voice.dictation import IDLE, Dictation
+from core.voice.engines import create_engine, engine_name
+from core.whtai.presenter import WorkPresenter
+from core.whtai.service import WorkService
 from ui.chat_bubble import ChatBubble
 from ui.pet_window import PetWindow
 from ui.settings_window import SettingsWindow
+from ui.task_card import TaskCard
 from ui.tray import TrayController
 from ui.widgets.chat_input import ChatInput
 
@@ -108,12 +113,25 @@ class GlitchApplication:
             on_quiet=self.set_quiet_for,
         )
         self._quiet_until = 0.0
+        self.work = WorkService(self.config, self.database)
+        self.dictation = Dictation(
+            lambda: create_engine(self.config, self.database, self._voice_hints()),
+            lambda: engine_name(self.config),
+        )
+        self.dictation.state_changed.connect(self._on_voice_state)
+        self.dictation.failed.connect(self._on_voice_failed)
 
         self.window = PetWindow(always_on_top=bool(self.config.get("always_on_top")))
         self.window.set_click_through(bool(self.config.get("click_through")))
         self.bubble = ChatBubble()
         self.bubble.on_layout = self._place_bubble
-        self.chat_input = ChatInput(self.send_message)
+        self.card = TaskCard(self.work.perform)
+        self.card.on_layout = self._place_bubble
+        self.chat_input = ChatInput(
+            self.send_message,
+            self.dictation,
+            auto_send=lambda: bool(self.config.get("voice_auto_send")),
+        )
         self.settings_window: SettingsWindow | None = None
         self._connect_window()
 
@@ -124,13 +142,16 @@ class GlitchApplication:
             suppressed=self._awareness_suppressed,
         )
 
-        self.tray = TrayController(self.config)
+        self.work_presenter = WorkPresenter(self, self.work)
+
+        self.tray = TrayController(self.config, self.work)
         self.tray.on_exit = self.shutdown
         self.tray.on_toggle_visibility = self.set_pet_visible
         self.tray.on_pause_movement = self.pet.pause_movement
         self.tray.on_wake = self.pet.wake
         self.tray.on_react_now = self.react_now
         self.tray.on_chat = self.open_chat
+        self.tray.on_speak = self.open_voice_chat
         self.tray.on_settings = self.open_settings
 
         self.bus.subscribe(
@@ -178,6 +199,7 @@ class GlitchApplication:
         self._persist_timer.start(PERSIST_INTERVAL_MS)
         self.awareness.start()
         self.reminders.start()
+        self.work.start()
         # Anything that came due while Glitch was closed is delivered now.
         QTimer.singleShot(3000, self.reminders.check)
         QTimer.singleShot(1500, self._first_launch)
@@ -205,8 +227,10 @@ class GlitchApplication:
         self._timer.stop()
         self._persist_timer.stop()
         self.bus.emit(EventType.APP_SHUTDOWN)
+        self.dictation.cancel()
         self.awareness.stop()
         self.reminders.stop()
+        self.work.stop()
         self.activity.flush()
         self.brain.shutdown()
         self._persist_state()
@@ -215,6 +239,7 @@ class GlitchApplication:
         self.database.close()
         self.tray.hide()
         self.bubble.close()
+        self.card.close()
         self.chat_input.close()
         if self.settings_window is not None:
             self.settings_window.close()
@@ -230,6 +255,7 @@ class GlitchApplication:
         else:
             self.window.hide()
             self.bubble.dismiss()
+            self.card.dismiss()
             self._timer.stop()  # nothing to animate while hidden
         self.tray.set_pet_visible(visible)
 
@@ -271,18 +297,25 @@ class GlitchApplication:
 
     def _advance(self) -> None:
         dt = self._clock.tick()
+        self.pet.hold_still = self.card.isVisible()
         self.pet.update(dt)
         self.window.render_frame(
             self.pet.animation.current_pixmap(), self.pet.x, self.pet.y
         )
-        if self.bubble.isVisible():
+        if self.bubble.isVisible() or self.card.isVisible():
             self._place_bubble()
 
     def _place_bubble(self) -> None:
+        """Keep whatever Glitch is saying next to Glitch."""
+        for bubble in (self.bubble, self.card):
+            if bubble.text:
+                self._place(bubble)
+
+    def _place(self, bubble: ChatBubble) -> None:
         screen = self.screens.screen_at(
             self.pet.x + self.pet.width / 2, self.pet.y + self.pet.height / 2
         )
-        self.bubble.follow(
+        bubble.follow(
             self.pet.x,
             self.pet.y,
             self.pet.width,
@@ -324,9 +357,38 @@ class GlitchApplication:
             int(screen.right),
         )
 
+    def open_voice_chat(self) -> None:
+        """Open the prompt already listening."""
+        self.open_chat()
+        if not self.dictation.active:
+            self.chat_input.toggle_dictation()
+
+    def _voice_hints(self) -> tuple[str, ...]:
+        """Names the recogniser would otherwise mishear. They are only ever
+        given to the one running on this computer."""
+        return (APP_NAME, "whtai", *(job.title for job in self.work.jobs[:40]))
+
+    def _on_voice_state(self, state: str) -> None:
+        if state != IDLE:
+            self.bubble.dismiss()
+            self.card.dismiss()
+            self.pet.enter_state(PetState.LISTENING, force=True)
+        elif self.pet.state is PetState.LISTENING:
+            self.pet.enter_state(PetState.IDLE, force=True)
+
+    def _on_voice_failed(self, message: str) -> None:
+        self.bubble.show_text(message)
+        self.pet.react("confused")
+
     def send_message(self, text: str) -> None:
         self.bus.emit(EventType.USER_MESSAGE, message=text)
         self.pet.emotion.apply("talked_to")
+        self.card.dismiss()
+
+        # Work comes first: "start the next task" must not be read as a
+        # request to open an app called "the next task".
+        if self.work_presenter.ask(text):
+            return
 
         # "Remember that ..." is handled locally: explicit, instant, no API call.
         acknowledgement = self.memory.capture(text)
@@ -379,6 +441,7 @@ class GlitchApplication:
             # Hidden, so the bubble would go unseen; use the tray instead.
             self.tray.notify(APP_NAME, reminder.text)
             return
+        self.card.dismiss()
         self.bubble.show_text(f"Reminder: {reminder.text}")
         self.pet.react("amazed")
         self.sounds.play("react")
@@ -464,6 +527,15 @@ class GlitchApplication:
         self.pet.react("confused")
         self.bus.emit(EventType.AI_REQUEST_FAILED, id=request_id, kind=kind)
 
+    @property
+    def conversing(self) -> bool:
+        """True while the user is being listened to or answered."""
+        return (
+            self._active_request is not None
+            or self.brain.busy
+            or self.dictation.active
+        )
+
     # ------------------------------------------------------------- awareness
     def _awareness_suppressed(self) -> bool:
         """True when an unprompted reaction would be unwelcome right now."""
@@ -473,9 +545,9 @@ class GlitchApplication:
             or self.pet.state is PetState.SLEEPING
             or self.pet.dragging
             or self.bubble.isVisible()          # still saying something else
+            or self.card.isVisible()
             or self.chat_input.isVisible()      # the user is mid-sentence
-            or self._active_request is not None
-            or self.brain.busy
+            or self.conversing
         )
 
     def _focus_phrase(self) -> str | None:
@@ -543,6 +615,7 @@ class GlitchApplication:
                 self.database,
                 on_clear_memory=self._clear_memory,
                 reminders=self.reminders,
+                work=self.work,
             )
         macos.take_focus()
         self.settings_window.show()

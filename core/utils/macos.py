@@ -27,6 +27,8 @@ if IS_MACOS:
 
 # The app the user was in before Glitch asked for the keyboard.
 _previous_app = None
+# Marks the blur view, so a window never gets two.
+_GLASS = "glitch.glass"
 
 
 def _native_window(widget: QWidget):
@@ -79,6 +81,46 @@ def float_on_desktop(widget: QWidget, *, on_top: bool = True) -> None:
             window.setLevel_(AppKit.NSNormalWindowLevel)
     except Exception:
         log.exception("Could not adjust the native window")
+
+
+def has_glass() -> bool:
+    """True when windows here can blur what is behind them."""
+    from PySide6.QtGui import QGuiApplication
+
+    return AppKit is not None and QGuiApplication.platformName() == "cocoa"
+
+
+def put_glass_behind(widget: QWidget) -> bool:
+    """Blur whatever is behind a translucent window. False if it can't be done.
+
+    Call it once the window is shown; calling it again does nothing. macOS turns
+    the blur into a solid colour when Reduce Transparency is on.
+    """
+    try:
+        window = _native_window(widget)
+        if window is None:
+            return False
+        content = window.contentView()
+        frame = content.superview()
+        if any(view.identifier() == _GLASS for view in frame.subviews()):
+            return True
+        glass = AppKit.NSVisualEffectView.alloc().initWithFrame_(frame.bounds())
+        glass.setIdentifier_(_GLASS)
+        glass.setMaterial_(AppKit.NSVisualEffectMaterialHUDWindow)
+        glass.setBlendingMode_(AppKit.NSVisualEffectBlendingModeBehindWindow)
+        glass.setState_(AppKit.NSVisualEffectStateActive)
+        glass.setAutoresizingMask_(
+            AppKit.NSViewWidthSizable | AppKit.NSViewHeightSizable
+        )
+        # The page names itself, so leave just the buttons on the glass.
+        window.setTitleVisibility_(AppKit.NSWindowTitleHidden)
+        frame.addSubview_positioned_relativeTo_(
+            glass, AppKit.NSWindowBelow, content
+        )
+        return True
+    except Exception:
+        log.exception("Could not put glass behind the window")
+        return False
 
 
 def take_focus(*, remember: bool = False) -> None:

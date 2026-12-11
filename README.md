@@ -109,6 +109,26 @@ Unlike conventional chatbot wrappers, Glitch is designed from the ground up as a
 - **Application Launcher**: Whitelist-enforced direct executable dispatching. Prevents arbitrary shell command execution.
 - **Activity Tracker**: Locally tallies time spent across development, communication, gaming, and media categories.
 
+### Work from whtai
+
+Connect [whtai](https://app.whtai.io) under **Settings -> Work** with an API key, and Glitch brings your tasks to the desktop:
+
+- **New tasks** drop in with a card and a dance (or astonishment, when urgent). The card's buttons start the task, acknowledge it or put it off.
+- **Reminders escalate.** A task nobody picks up comes back every 10 minutes by default, and Glitch goes from annoyed to angry to begging to furious. "Got it" or starting the task ends it.
+- **Deadlines** scare it an hour ahead, or on the morning of the day. Overdue work makes it angry once a day.
+- **The time clock**: clocking in and out, breaks, task timers and estimates, from the chat or the tray's **Work** menu.
+- **Manners**: nothing is said while you are typing, talking, dragging Glitch or away from the desk; it is kept for later. Quiet mode lets only deadlines through, as notifications. Behind a full-screen app, alerts become notifications.
+
+The API client, decision rules, command parser and service are separate modules in `core/whtai/`. Task names are kept out of the conversation sent to the AI model.
+
+### Voice
+
+Press the microphone in the chat box (or **Cmd+D** / **Ctrl+D**), or choose **Talk to Glitch** in the tray. Words appear as you say them, listening stops when you pause, and nothing is sent until you press Enter, unless **Send when I stop talking** is on. Typing over dictated words takes over from them.
+
+- **macOS** recognises speech on the Mac itself; the audio never leaves it. OpenAI can be chosen instead.
+- **Windows** uses OpenAI transcription, which needs the API key from the AI tab and counts towards the daily limits.
+- The microphone is open only while Glitch shows it is listening, and recordings are never written to disk.
+
 ### Proactive Context Awareness
 
 - **Environmental Sensors**: Monitors active process metadata, system idle time, battery states, and temporal thresholds (such as late-night hours).
@@ -142,7 +162,7 @@ Unlike conventional chatbot wrappers, Glitch is designed from the ground up as a
 
 ## Offline Commands & Intent Matrix
 
-The following commands are parsed locally via regex and rule engines. They incur **zero token cost** and function completely offline:
+The following commands are parsed locally via regex and rule engines. They incur **zero token cost**, and all but the whtai ones (which need whtai connected) work offline:
 
 | Utterance Pattern | Execution Target | System Behavior |
 | :--- | :--- | :--- |
@@ -153,6 +173,11 @@ The following commands are parsed locally via regex and rule engines. They incur
 | `"shut up for an hour"` | Rationing Engine | Temporarily mutes proactive remarks while keeping conversational chat active. |
 | `"you can talk again"` | Rationing Engine | Resets proactive silence timer and restores standard observation triggers. |
 | `"remember that I use vim"` | Memory Manager | Writes key fact into SQLite storage for injection into future context windows. |
+| `"what are my tasks"` / `"what's next"` | whtai | Lists open tasks, or names the one to do next. |
+| `"start the next task"` / `"start task logo"` | whtai | Clocks in if needed, starts the timer and marks the task in progress. |
+| `"pause my task"` / `"I'm done with this task"` | whtai | Stops the timer, or completes the task. |
+| `"clock in"` / `"take a break"` / `"back to work"` / `"clock out"` | whtai | Works the time clock. A break pauses the task and picks it up again after. |
+| `"got it"` | whtai | Ends the reminders about new tasks. |
 | `"forget everything"` | Memory Manager | Clears all persistent user facts from SQLite storage. |
 
 ---
@@ -196,14 +221,18 @@ Glitch/
 │   ├── pet/                 # State machine, physics engine, mood vectors, behavior tree
 │   ├── screen/              # Virtual desktop geometry, multi-monitor boundary calculations
 │   ├── tools/               # Local intent parsers, reminders, application launcher
+│   ├── voice/               # Dictation: microphone, speech detection, recognition engines
+│   ├── whtai/               # Tasks and time clock: API client, rules, commands, service
 │   ├── utils/               # Constants, logging, filesystem path resolution
 │   └── application.py       # Central orchestrator and subsystem lifecycle manager
 ├── ui/
 │   ├── widgets/             # Reusable UI controls and styled components
 │   ├── autostart.py         # Start at login: Windows registry, macOS launch agent
 │   ├── chat_bubble.py       # Frameless speech bubble with markdown rendering
+│   ├── glass.py             # Frosted-glass window, cards and controls for settings
 │   ├── pet_window.py        # Frameless alpha-channel pet rendering surface
 │   ├── settings_window.py   # Multi-tab configuration and budget interface
+│   ├── task_card.py         # Speech bubble with buttons, for work alerts
 │   ├── theme.py             # Global typography, palettes, and styling tokens
 │   └── tray.py              # System tray integration and context menus
 ├── scripts/
@@ -287,6 +316,9 @@ python -m pytest
 - `test_brain.py` & `test_ai.py`: Asynchronous streaming, structured output decoding, and mock LLM pipelines.
 - `test_memory.py`: SQLite conversation persistence and memory recall routines.
 - `test_awareness.py`: Process categorizers, sensor filters, and rationing window calculations.
+- `test_whtai.py` & `test_work_ui.py`: API client, alert rules and escalation, work commands, and how the app performs them.
+- `test_voice.py`: Speech detection, dictation lifecycle, engines, and the chat box.
+- `test_settings_ui.py`: Settings sections, and that each control stores what it shows.
 - `test_tools.py`: Regex pattern matching, NL reminder resolution, and process whitelisting.
 
 ---
@@ -328,7 +360,8 @@ Glitch follows each system's standard directory layout:
 ### macOS notes
 
 - Glitch lives in the menu bar and has no Dock icon.
-- No privacy permission is needed. Window titles stay unavailable unless Screen Recording is granted to Glitch.
+- Voice asks for Microphone and Speech Recognition the first time it is used. It only works in the built app, not from source, because macOS requires an app that explains why it is asking.
+- Nothing else needs a privacy permission. Window titles stay unavailable unless Screen Recording is granted to Glitch.
 - Glitch stays out of full-screen spaces.
 - Apps are approved in **Settings -> Actions** by name, such as `Spotify`.
 

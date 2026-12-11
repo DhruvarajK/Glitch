@@ -49,6 +49,11 @@ MAX_VISIBLE_MS = 16000
 class ChatBubble(QWidget):
     """A self-sizing, self-dismissing speech bubble."""
 
+    # A bubble with controls in it overrides these three.
+    INTERACTIVE = False
+    MIN_WIDTH = MIN_TEXT_WIDTH
+    FOOTER_HEIGHT = 0
+
     def __init__(self) -> None:
         super().__init__(None)
         self._text = ""
@@ -58,17 +63,19 @@ class ChatBubble(QWidget):
         # before it is seen rather than on the next tick.
         self.on_layout: Callable[[], None] | None = None
 
-        self.setWindowFlags(
+        flags = (
             Qt.FramelessWindowHint
             | Qt.Tool
             | Qt.WindowStaysOnTopHint
             | Qt.NoDropShadowWindowHint
             | Qt.WindowDoesNotAcceptFocus
-            | Qt.WindowTransparentForInput
         )
+        if not self.INTERACTIVE:
+            flags |= Qt.WindowTransparentForInput
+        self.setWindowFlags(flags)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WA_ShowWithoutActivating, True)
-        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, not self.INTERACTIVE)
         self.setAttribute(Qt.WA_MacAlwaysShowToolWindow, True)
 
         font = QFont()
@@ -136,19 +143,22 @@ class ChatBubble(QWidget):
         """Lay the text out once and size the window around the result."""
         document = self._document
         document.setDefaultFont(self.font())
-        document.setPlainText(self._text)
+        self._fill(document)
 
         # Wrap at the maximum first, then shrink to what the text actually
         # needed, so short lines get a snug bubble instead of a wide one.
         document.setTextWidth(MAX_TEXT_WIDTH)
-        width = min(MAX_TEXT_WIDTH, max(MIN_TEXT_WIDTH, math.ceil(document.idealWidth())))
+        width = min(MAX_TEXT_WIDTH, max(self.MIN_WIDTH, math.ceil(document.idealWidth())))
         document.setTextWidth(width)
         height = math.ceil(document.size().height())
 
         self.resize(
             width + PADDING_X * 2 + SHADOW * 2,
-            height + PADDING_Y * 2 + TAIL_HEIGHT + SHADOW * 2,
+            height + self.FOOTER_HEIGHT + PADDING_Y * 2 + TAIL_HEIGHT + SHADOW * 2,
         )
+
+    def _fill(self, document: QTextDocument) -> None:
+        document.setPlainText(self._text)
 
     def _body_rect(self) -> QRectF:
         """The rounded panel, excluding the tail and the shadow margin."""

@@ -26,6 +26,10 @@ if IS_MACOS:
     platform_imports = [
         # keyring resolves its backend at runtime.
         "keyring.backends.macOS",
+        # Imported only once the user first speaks to Glitch.
+        "core.voice.apple",
+        "AVFoundation",
+        "Speech",
     ]
 else:
     platform_imports = [
@@ -93,6 +97,13 @@ if IS_MACOS:
         info_plist={
             "LSUIElement": True,  # menu bar only: no Dock icon
             "NSHighResolutionCapable": True,
+            # Without these two, macOS ends the app the moment it asks.
+            "NSMicrophoneUsageDescription": (
+                "Glitch listens only while you dictate a message to it."
+            ),
+            "NSSpeechRecognitionUsageDescription": (
+                "Glitch turns what you dictate into text, on this Mac."
+            ),
         },
     )
 else:

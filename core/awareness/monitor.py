@@ -135,6 +135,10 @@ class EnvironmentMonitor(QObject):
             log.exception("Sensor failed; skipping this reading")
             return Snapshot()
 
+    def read_now(self) -> Snapshot:
+        """The machine as it is this moment, even with awareness turned off."""
+        return self._read()
+
     # ----------------------------------------------------------------- poll
     def poll(self) -> Reaction | None:
         """One cycle: read, detect, publish, and maybe react."""
