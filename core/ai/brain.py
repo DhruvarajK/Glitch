@@ -18,9 +18,11 @@ from PySide6.QtCore import QObject, Signal
 from core.ai.conversation import ConversationManager
 from core.ai.models import ACTIONS, EMOTIONS, RESPONSE_JSON_SCHEMA, AIResponse
 from core.ai.prompts import FAILURE_REPLIES, PromptContext, build_system_prompt
+from core.ai.usage import budget_state, over_budget
 from core.persistence.config import ConfigManager
 from core.persistence.credentials import get_api_key
 from core.persistence.database import Database
+from core.utils.http import httpx_module
 from core.utils.logger import get_logger
 
 log = get_logger("brain")
@@ -98,24 +100,6 @@ def extract_early_fields(raw: str) -> dict[str, Any] | None:
     except ValueError:
         return None
     return parsed if isinstance(parsed, dict) else None
-
-
-def _httpx_module():
-    """Return the HTTP library the installed openai SDK is built on.
-
-    Recent openai releases moved from `httpx` to pydantic's `httpx2` fork. The
-    client we hand to AsyncOpenAI has to come from the same one, so prefer
-    httpx2 where it exists and fall back to httpx otherwise. Both names appear
-    literally here so a frozen build bundles whichever is installed.
-    """
-    try:
-        import httpx2
-
-        return httpx2
-    except ImportError:
-        import httpx
-
-        return httpx
 
 
 def classify_error(exc: BaseException) -> str:
@@ -208,27 +192,11 @@ class AIBrain(QObject):
 
     def budget_state(self) -> dict[str, int]:
         """Today's spend against the configured ceilings. Zero means no limit."""
-        spent = (
-            self.db.usage_today()
-            if self.db is not None and self.db.available
-            else {"requests": 0, "input_tokens": 0, "output_tokens": 0}
-        )
-        tokens = spent["input_tokens"] + spent["output_tokens"]
-        return {
-            "requests": spent["requests"],
-            "tokens": tokens,
-            "request_limit": int(self.config.get("daily_request_limit", 0) or 0),
-            "token_limit": int(self.config.get("daily_token_limit", 0) or 0),
-        }
+        return budget_state(self.config, self.db)
 
     def over_budget(self) -> bool:
         """True once today's spend has reached either ceiling."""
-        state = self.budget_state()
-        if state["request_limit"] and state["requests"] >= state["request_limit"]:
-            return True
-        if state["token_limit"] and state["tokens"] >= state["token_limit"]:
-            return True
-        return False
+        return over_budget(self.config, self.db)
 
     def _get_client(self):
         key = get_api_key()
@@ -237,7 +205,7 @@ class AIBrain(QObject):
         if self._client is None or key != self._client_key:
             from openai import AsyncOpenAI
 
-            httpx = _httpx_module()
+            httpx = httpx_module()
             http_client = httpx.AsyncClient(
                 timeout=REQUEST_TIMEOUT,
                 limits=httpx.Limits(

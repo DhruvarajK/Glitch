@@ -43,6 +43,7 @@ DATABASE_PATH = DATA_DIR / "glitch.db"
 # Secure credential storage.
 KEYRING_SERVICE = "GlitchDesktopPet"
 KEYRING_USERNAME = "openai_api_key"
+KEYRING_WHTAI_USERNAME = "whtai_api_key"
 
 # Runtime frequencies (Hz).
 PHYSICS_HZ = 30

@@ -46,6 +46,20 @@ DEFAULTS: dict[str, Any] = {
     "daily_token_limit": 120_000,
     # Actions
     "app_whitelist": {},
+    # Work, from whtai. Minutes; zero turns that reminder off. The key itself
+    # lives in the credential store.
+    "whtai_member_id": 0,  # 0 means whoever the key acts as
+    "whtai_notify_new": True,
+    "whtai_reminder_minutes": 10,
+    "whtai_notify_deadlines": True,
+    "whtai_auto_clock_in": True,
+    "whtai_idle_minutes": 10,
+    "whtai_break_minutes": 120,
+    "whtai_long_break_minutes": 30,
+    "whtai_clock_out_minutes": 540,
+    # Voice. "auto" keeps audio on this computer where the system allows it.
+    "voice_engine": "auto",
+    "voice_auto_send": False,
     # Awareness. Glitch watches process names only unless titles are opted in.
     "awareness_enabled": True,
     "awareness_ai_replies": False,
@@ -89,6 +103,17 @@ _VALIDATORS: dict[str, Callable[[Any], Any]] = {
         for name, command in dict(v).items()
         if str(name).strip() and str(command).strip()
     },
+    "whtai_member_id": lambda v: max(int(v), 0),
+    "whtai_notify_new": bool,
+    "whtai_reminder_minutes": lambda v: min(max(int(v), 0), 240),
+    "whtai_notify_deadlines": bool,
+    "whtai_auto_clock_in": bool,
+    "whtai_idle_minutes": lambda v: min(max(int(v), 0), 240),
+    "whtai_break_minutes": lambda v: min(max(int(v), 0), 720),
+    "whtai_long_break_minutes": lambda v: min(max(int(v), 0), 240),
+    "whtai_clock_out_minutes": lambda v: min(max(int(v), 0), 1440),
+    "voice_engine": lambda v: v if v in ("auto", "device", "openai") else "auto",
+    "voice_auto_send": bool,
     "awareness_enabled": bool,
     "awareness_ai_replies": bool,
     "awareness_read_window_titles": bool,

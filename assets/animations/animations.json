@@ -12,6 +12,7 @@
     "yawn":        { "clip": "annoyed",     "fps": 7,  "loop": false, "priority": 30, "interruptible": false },
 
     "think":       { "clip": "thinking",    "fps": 12, "loop": true,  "priority": 80 },
+    "listen":      { "clip": "suspicious",  "fps": 6,  "loop": true,  "priority": 65 },
     "talk":        { "clip": "deadpan",     "fps": 14, "loop": true,  "priority": 60 },
 
     "sleep":       { "clip": "sleep",       "fps": 5,  "loop": true,  "priority": 50 },

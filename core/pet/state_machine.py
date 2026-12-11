@@ -74,6 +74,10 @@ class PetStateMachine:
             self.on_change(self._previous, state)
         return True
 
+    def refresh(self) -> None:
+        """Start the current state's clock again, as if it had just begun."""
+        self._time_in_state = 0.0
+
     def resume(self, default: PetState = PetState.IDLE) -> PetState:
         """Return to whatever was interrupted, falling back to `default`."""
         target = self._resume or default

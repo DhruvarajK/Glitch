@@ -11,6 +11,7 @@ class PetState(str, Enum):
     LOOKING = "looking"
     SITTING = "sitting"
     THINKING = "thinking"
+    LISTENING = "listening"
     TALKING = "talking"
     REACTING = "reacting"
     HAPPY = "happy"
@@ -33,6 +34,7 @@ STATE_PRIORITY: dict[PetState, int] = {
     PetState.LOOKING: 30,
     PetState.SLEEPING: 50,
     PetState.TALKING: 60,
+    PetState.LISTENING: 65,
     PetState.REACTING: 70,
     PetState.HAPPY: 70,
     PetState.SAD: 70,
@@ -53,6 +55,7 @@ STATE_ANIMATION: dict[PetState, str] = {
     PetState.LOOKING: "look",
     PetState.SITTING: "sit",
     PetState.THINKING: "think",
+    PetState.LISTENING: "listen",
     PetState.TALKING: "talk",
     PetState.REACTING: "happy",
     PetState.HAPPY: "happy",
@@ -86,6 +89,7 @@ STATIONARY_STATES = frozenset(
         PetState.SITTING,
         PetState.LOOKING,
         PetState.THINKING,
+        PetState.LISTENING,
         PetState.TALKING,
         PetState.REACTING,
         PetState.HAPPY,

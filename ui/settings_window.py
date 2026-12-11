@@ -1,4 +1,4 @@
-"""Settings dialog.
+"""Settings window.
 
 Changes are written straight to the config manager, which notifies the running
 pet: sliders and toggles take effect immediately rather than on close.
@@ -8,27 +8,17 @@ from __future__ import annotations
 import sys
 from typing import Callable
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QIcon
+from PySide6.QtCore import QSignalBlocker, Qt, QUrl
+from PySide6.QtGui import QDesktopServices, QIcon
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QCheckBox,
-    QComboBox,
-    QDialog,
-    QDoubleSpinBox,
-    QFormLayout,
     QHBoxLayout,
-    QLabel,
     QLineEdit,
     QListWidget,
     QMessageBox,
-    QPushButton,
-    QSlider,
     QSpinBox,
     QTableWidget,
     QTableWidgetItem,
-    QTabWidget,
-    QVBoxLayout,
     QWidget,
 )
 
@@ -38,6 +28,26 @@ from core.persistence.config import ConfigManager
 from core.persistence.database import Database
 from core.utils.constants import APP_NAME, ICONS_DIR
 from core.utils.logger import get_logger
+from core.whtai.client import TASKS_PAGE
+from core.whtai.service import (
+    CONNECTED,
+    CONNECTING,
+    FAILED,
+    NEEDS_MEMBER,
+    NO_KEY,
+    WorkService,
+)
+from ui.glass import (
+    Combo,
+    DoubleSpin,
+    GlassWindow,
+    Page,
+    Slider,
+    Spin,
+    Switch,
+    button,
+    label,
+)
 
 log = get_logger("settings")
 
@@ -45,15 +55,8 @@ MODELS = ["gpt-4o-mini", "gpt-4o", "gpt-4.1-mini", "gpt-4.1"]
 START_LABEL = "Open at login" if sys.platform == "darwin" else "Start with Windows"
 
 
-def _slider(minimum: int, maximum: int, value: int) -> QSlider:
-    slider = QSlider(Qt.Horizontal)
-    slider.setRange(minimum, maximum)
-    slider.setValue(value)
-    return slider
-
-
-class SettingsWindow(QDialog):
-    """Tabbed preferences for the pet, its brain and its behaviour."""
+class SettingsWindow(GlassWindow):
+    """Preferences for the pet, its brain and its behaviour."""
 
     def __init__(
         self,
@@ -61,307 +64,427 @@ class SettingsWindow(QDialog):
         database: Database | None = None,
         on_clear_memory: Callable[[], None] | None = None,
         reminders=None,
+        work: WorkService | None = None,
     ) -> None:
-        super().__init__(None)
+        super().__init__()
         self.config = config
         self.db = database
         self.on_clear_memory = on_clear_memory
         self.reminders = reminders
+        self.work = work
 
         self.setWindowTitle(f"{APP_NAME} Settings")
         icon_path = ICONS_DIR / "glitch.ico"
         if not icon_path.exists():
             icon_path = ICONS_DIR / "glitch.png"
         self.setWindowIcon(QIcon(str(icon_path)))
-        self.setMinimumWidth(420)
+        self.setMinimumSize(660, 420)
+        self.resize(760, 600)
         self.setWindowFlag(Qt.WindowContextHelpButtonHint, False)
 
-        tabs = QTabWidget(self)
-        tabs.addTab(self._general_tab(), "General")
-        tabs.addTab(self._ai_tab(), "AI")
-        tabs.addTab(self._behaviour_tab(), "Behaviour")
-        tabs.addTab(self._awareness_tab(), "Awareness")
-        tabs.addTab(self._actions_tab(), "Actions")
-        tabs.addTab(self._appearance_tab(), "Appearance")
-        tabs.addTab(self._advanced_tab(), "Advanced")
+        self.add_page("General", "general", self._general_tab())
+        self.add_page("AI", "ai", self._ai_tab())
+        self.add_page("Voice", "voice", self._voice_tab())
+        if work is not None:
+            self.add_page("Work", "work", self._work_tab(work))
+        self.add_page("Behaviour", "behaviour", self._behaviour_tab())
+        self.add_page("Awareness", "awareness", self._awareness_tab())
+        self.add_page("Actions", "actions", self._actions_tab())
+        self.add_page("Appearance", "appearance", self._appearance_tab())
+        self.add_page("Advanced", "advanced", self._advanced_tab())
 
-        close_button = QPushButton("Close")
-        close_button.clicked.connect(self.accept)
-        buttons = QHBoxLayout()
-        buttons.addStretch(1)
-        buttons.addWidget(close_button)
+    # ------------------------------------------------------------- controls
+    def _check(self, key: str) -> Switch:
+        switch = Switch(bool(self.config.get(key)))
+        switch.toggled.connect(lambda checked: self.config.set(key, checked))
+        return switch
 
-        layout = QVBoxLayout(self)
-        layout.addWidget(tabs)
-        layout.addLayout(buttons)
+    def _number(
+        self,
+        key: str,
+        minimum: int,
+        maximum: int,
+        suffix: str,
+        *,
+        step: int = 1,
+        zero: str = "",
+        kind: type = int,
+    ) -> QSpinBox:
+        """A whole number. `zero` is what to show instead of the minimum."""
+        spin = Spin()
+        spin.setRange(minimum, maximum)
+        spin.setSingleStep(step)
+        spin.setSpecialValueText(zero)
+        spin.setSuffix(suffix)
+        spin.setGroupSeparatorShown(True)
+        spin.setValue(int(float(self.config.get(key))))
+        spin.valueChanged.connect(lambda value: self.config.set(key, kind(value)))
+        return spin
 
-    # ------------------------------------------------------------------ tabs
-    def _general_tab(self) -> QWidget:
-        page = QWidget()
-        form = QFormLayout(page)
+    def _minutes(self, key: str, maximum: int, step: int) -> QSpinBox:
+        return self._number(key, 0, maximum, " min", step=step, zero="off")
 
-        speed = QSpinBox()
-        speed.setRange(10, 400)
-        speed.setSuffix(" px/s")
-        speed.setValue(int(self.config.get("movement_speed", 80)))
-        speed.valueChanged.connect(lambda v: self.config.set("movement_speed", float(v)))
-        form.addRow("Movement speed", speed)
+    def _scaled(
+        self, key: str, minimum: int, maximum: int, scale: int, show: str
+    ) -> QWidget:
+        """A slider with its value beside it, stored as a fraction of `scale`."""
+        slider = Slider(minimum, maximum, round(float(self.config.get(key)) * scale))
+        value = label(show.format(slider.value() / scale), "muted")
+        value.setWordWrap(False)
+        value.setFixedWidth(46)
+        value.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
 
-        for key, label in (
+        def moved(position: int) -> None:
+            self.config.set(key, position / scale)
+            value.setText(show.format(position / scale))
+
+        slider.valueChanged.connect(moved)
+        holder = QWidget()
+        holder.setFixedWidth(260)
+        holder.setFocusProxy(slider)
+        row = QHBoxLayout(holder)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(slider, 1)
+        row.addWidget(value)
+        return holder
+
+    @staticmethod
+    def _side_by_side(*widgets: QWidget) -> QHBoxLayout:
+        """The first widget takes whatever room the others leave."""
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        for index, widget in enumerate(widgets):
+            row.addWidget(widget, 0 if index else 1)
+        return row
+
+    @staticmethod
+    def _secret(placeholder: str, name: str) -> QLineEdit:
+        field = QLineEdit()
+        field.setEchoMode(QLineEdit.Password)
+        field.setPlaceholderText(placeholder)
+        field.setAccessibleName(name)
+        return field
+
+    # ------------------------------------------------------------- sections
+    def _general_tab(self) -> Page:
+        page = Page("General")
+        card = page.card()
+        card.row("Movement speed", self._number(
+            "movement_speed", 10, 400, " px/s", kind=float
+        ))
+        card = page.card()
+        for key, text in (
             ("always_on_top", "Always on top"),
             ("click_through", "Click through"),
             ("start_with_windows", START_LABEL),
         ):
-            box = QCheckBox()
-            box.setChecked(bool(self.config.get(key)))
-            box.toggled.connect(lambda checked, k=key: self._set_toggle(k, checked))
-            form.addRow(label, box)
+            switch = Switch(bool(self.config.get(key)))
+            switch.toggled.connect(lambda checked, k=key: self._set_toggle(k, checked))
+            card.row(text, switch)
         return page
 
-    def _ai_tab(self) -> QWidget:
-        page = QWidget()
-        form = QFormLayout(page)
+    def _ai_tab(self) -> Page:
+        page = Page("AI")
+        page.card().row("Enable AI", self._check("ai_enabled"))
 
-        enabled = QCheckBox()
-        enabled.setChecked(bool(self.config.get("ai_enabled", True)))
-        enabled.toggled.connect(lambda v: self.config.set("ai_enabled", v))
-        form.addRow("Enable AI", enabled)
-
-        self.key_field = QLineEdit()
-        self.key_field.setEchoMode(QLineEdit.Password)
-        self.key_field.setPlaceholderText(
-            credentials.masked_api_key() or "sk-..."
+        card = page.card("OpenAI API key")
+        self.key_status = label(self._key_status_text())
+        card.add(self._side_by_side(
+            self.key_status, button("Clear", self._clear_api_key)
+        ))
+        self.key_field = self._secret(
+            credentials.masked_api_key() or "sk-...", "OpenAI API key"
         )
-        save_key = QPushButton("Save")
-        save_key.clicked.connect(self._save_api_key)
-        clear_key = QPushButton("Clear")
-        clear_key.clicked.connect(self._clear_api_key)
+        self.key_field.returnPressed.connect(self._save_api_key)
+        card.add(self._side_by_side(
+            self.key_field, button("Save", self._save_api_key)
+        ))
 
-        key_row = QHBoxLayout()
-        key_row.addWidget(self.key_field, 1)
-        key_row.addWidget(save_key)
-        key_row.addWidget(clear_key)
-        form.addRow("API key", key_row)
-
-        self.key_status = QLabel(self._key_status_text())
-        self.key_status.setStyleSheet("color: #888;")
-        form.addRow("", self.key_status)
-
-        model = QComboBox()
+        card = page.card("Replies")
+        model = Combo()
         model.setEditable(True)
         model.addItems(MODELS)
         model.setCurrentText(str(self.config.get("ai_model", "gpt-4o-mini")))
         model.currentTextChanged.connect(lambda v: self.config.set("ai_model", v.strip()))
-        form.addRow("Model", model)
+        card.row("Model", model)
 
-        temperature = QDoubleSpinBox()
+        personality = Combo()
+        for key in PERSONALITIES:
+            personality.addItem(key.replace("_", " ").title(), key)
+        current = str(self.config.get("personality", "default"))
+        personality.setCurrentIndex(max(0, personality.findData(current)))
+        personality.currentIndexChanged.connect(
+            lambda i: self.config.set("personality", personality.itemData(i))
+        )
+        card.row("Personality", personality)
+
+        temperature = DoubleSpin()
         temperature.setRange(0.0, 2.0)
         temperature.setSingleStep(0.1)
         temperature.setValue(float(self.config.get("ai_temperature", 0.8)))
         temperature.valueChanged.connect(lambda v: self.config.set("ai_temperature", v))
-        form.addRow("Temperature", temperature)
+        card.row("Temperature", temperature)
+        card.row("Conversation memory", self._number(
+            "conversation_memory", 2, 100, " messages"
+        ))
 
-        memory = QSpinBox()
-        memory.setRange(2, 100)
-        memory.setSuffix(" messages")
-        memory.setValue(int(self.config.get("conversation_memory", 20)))
-        memory.valueChanged.connect(lambda v: self.config.set("conversation_memory", v))
-        form.addRow("Conversation memory", memory)
-
-        personality = QComboBox()
-        for key, value in PERSONALITIES.items():
-            personality.addItem(key.replace("_", " ").title(), key)
-        current = str(self.config.get("personality", "default"))
-        index = personality.findData(current)
-        personality.setCurrentIndex(max(0, index))
-        personality.currentIndexChanged.connect(
-            lambda i: self.config.set("personality", personality.itemData(i))
-        )
-        form.addRow("Personality", personality)
-
-        requests = QSpinBox()
-        requests.setRange(0, 10_000)
-        requests.setSpecialValueText("no limit")
-        requests.setSuffix(" per day")
-        requests.setValue(int(self.config.get("daily_request_limit", 60)))
-        requests.valueChanged.connect(lambda v: self.config.set("daily_request_limit", v))
-        form.addRow("Request limit", requests)
-
-        tokens = QSpinBox()
-        tokens.setRange(0, 10_000_000)
-        tokens.setSingleStep(10_000)
-        tokens.setSpecialValueText("no limit")
-        tokens.setSuffix(" tokens per day")
-        tokens.setValue(int(self.config.get("daily_token_limit", 120_000)))
-        tokens.valueChanged.connect(lambda v: self.config.set("daily_token_limit", v))
-        form.addRow("Token limit", tokens)
-
+        card = page.card("Limits")
+        card.row("Request limit", self._number(
+            "daily_request_limit", 0, 10_000, " per day", zero="no limit"
+        ))
+        card.row("Token limit", self._number(
+            "daily_token_limit", 0, 10_000_000, " tokens per day",
+            step=10_000, zero="no limit",
+        ))
         if self.db is not None and self.db.available:
-            today = self.db.usage_today()
-            spent = QLabel(
-                f"{today['requests']} requests, "
-                f"{today['input_tokens'] + today['output_tokens']} tokens"
-            )
-            spent.setStyleSheet("color: #888;")
-            form.addRow("Spent today", spent)
-
-        if self.db is not None and self.db.available:
-            totals = self.db.usage_totals()
-            usage = QLabel(
-                f"{totals['requests']} requests - "
-                f"{totals['input_tokens']} in / {totals['output_tokens']} out tokens"
-            )
-            usage.setStyleSheet("color: #888;")
-            form.addRow("Usage", usage)
+            today, totals = self.db.usage_today(), self.db.usage_totals()
+            for text, value in (
+                ("Spent today",
+                 f"{today['requests']:,} requests, "
+                 f"{today['input_tokens'] + today['output_tokens']:,} tokens"),
+                ("Usage",
+                 f"{totals['requests']:,} requests, {totals['input_tokens']:,} in / "
+                 f"{totals['output_tokens']:,} out tokens"),
+            ):
+                spent = label(value, "muted")
+                spent.setWordWrap(False)
+                card.row(text, spent)
         return page
 
-    def _behaviour_tab(self) -> QWidget:
-        page = QWidget()
-        form = QFormLayout(page)
+    # ----------------------------------------------------------------- voice
+    def _voice_tab(self) -> Page:
+        page = Page("Voice")
+        card = page.card()
 
-        autonomous = QCheckBox()
-        autonomous.setChecked(bool(self.config.get("autonomous_movement", True)))
-        autonomous.toggled.connect(lambda v: self.config.set("autonomous_movement", v))
-        form.addRow("Autonomous movement", autonomous)
-
-        frequency = _slider(0, 30, int(float(self.config.get("reaction_frequency", 1.0)) * 10))
-        frequency.valueChanged.connect(
-            lambda v: self.config.set("reaction_frequency", v / 10.0)
+        engine = Combo()
+        if sys.platform == "darwin":
+            engine.addItem("On this Mac", "auto")
+            engine.addItem("OpenAI", "openai")
+        else:
+            engine.addItem("OpenAI", "auto")
+        engine.setCurrentIndex(max(0, engine.findData(self.config.get("voice_engine"))))
+        engine.currentIndexChanged.connect(
+            lambda i: self.config.set("voice_engine", engine.itemData(i))
         )
-        form.addRow("Reaction frequency", frequency)
+        card.row("Recognise speech with", engine)
+        card.row("Send when I stop talking", self._check("voice_auto_send"))
 
-        sleep_enabled = QCheckBox()
-        sleep_enabled.setChecked(bool(self.config.get("sleep_enabled", True)))
-        sleep_enabled.toggled.connect(lambda v: self.config.set("sleep_enabled", v))
-        form.addRow("Sleep when idle", sleep_enabled)
-
-        sleep_after = QSpinBox()
-        sleep_after.setRange(10, 7200)
-        sleep_after.setSuffix(" s")
-        sleep_after.setValue(int(float(self.config.get("idle_seconds_before_sleep", 300))))
-        sleep_after.valueChanged.connect(
-            lambda v: self.config.set("idle_seconds_before_sleep", float(v))
+        shortcut = "Cmd+D" if sys.platform == "darwin" else "Ctrl+D"
+        page.note(
+            f"Press the microphone in the chat box, or {shortcut} while it is open, "
+            "and talk. Glitch stops listening when you pause, and your words wait "
+            "in the box until you send them."
         )
-        form.addRow("Idle before sleep", sleep_after)
-
-        roaming = QCheckBox()
-        roaming.setChecked(bool(self.config.get("multi_monitor_roaming", True)))
-        roaming.toggled.connect(lambda v: self.config.set("multi_monitor_roaming", v))
-        form.addRow("Roam across monitors", roaming)
-
-        window_walking = QCheckBox()
-        window_walking.setChecked(bool(self.config.get("window_walking", True)))
-        window_walking.toggled.connect(lambda v: self.config.set("window_walking", v))
-        form.addRow("Walk on windows", window_walking)
-
-        sounds = QCheckBox()
-        sounds.setChecked(bool(self.config.get("sounds_enabled", True)))
-        sounds.toggled.connect(lambda v: self.config.set("sounds_enabled", v))
-        form.addRow("Sound effects", sounds)
-
-        volume = _slider(0, 100, int(float(self.config.get("sound_volume", 0.4)) * 100))
-        volume.valueChanged.connect(lambda v: self.config.set("sound_volume", v / 100.0))
-        form.addRow("Sound volume", volume)
+        if sys.platform == "darwin":
+            privacy = (
+                "On this Mac, speech is recognised here and the audio never leaves "
+                "it. With OpenAI, each recording is sent to OpenAI using the key in "
+                "the AI tab and counts towards your daily limits."
+            )
+        else:
+            privacy = (
+                "Each recording is sent to OpenAI using the key in the AI tab, and "
+                "counts towards your daily limits. Nothing is recorded until you "
+                "press the microphone."
+            )
+        page.note(privacy)
         return page
 
-    def _awareness_tab(self) -> QWidget:
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        form = QFormLayout()
+    # ------------------------------------------------------------------ work
+    def _work_tab(self, work: WorkService) -> Page:
+        page = Page("Work")
 
-        enabled = QCheckBox()
-        enabled.setChecked(bool(self.config.get("awareness_enabled", True)))
-        enabled.toggled.connect(lambda v: self.config.set("awareness_enabled", v))
-        form.addRow("Notice what I'm doing", enabled)
+        card = page.card("whtai account")
+        self.whtai_status = label("")
+        self.whtai_status.setWordWrap(True)
+        self.whtai_remove = button("Disconnect", work.remove_key)
+        card.add(self._side_by_side(
+            self.whtai_status,
+            button("Open whtai", lambda: QDesktopServices.openUrl(QUrl(TASKS_PAGE))),
+            self.whtai_remove,
+        ))
+        self.whtai_field = self._secret("whtai_sk_...", "whtai API key")
+        self.whtai_field.returnPressed.connect(self._save_whtai_key)
+        self.whtai_save = button("Connect", self._save_whtai_key)
+        card.add(self._side_by_side(self.whtai_field, self.whtai_save))
 
-        ai_replies = QCheckBox()
-        ai_replies.setChecked(bool(self.config.get("awareness_ai_replies", False)))
-        ai_replies.toggled.connect(lambda v: self.config.set("awareness_ai_replies", v))
-        form.addRow("Write these lines with AI", ai_replies)
-
-        cooldown = QSpinBox()
-        cooldown.setRange(60, 21600)
-        cooldown.setSingleStep(60)
-        cooldown.setSuffix(" s")
-        cooldown.setValue(int(float(self.config.get("proactive_cooldown_seconds", 600))))
-        cooldown.valueChanged.connect(
-            lambda v: self.config.set("proactive_cooldown_seconds", float(v))
+        self.whtai_member = Combo()
+        self.whtai_member.setMinimumWidth(220)
+        self.whtai_member.currentIndexChanged.connect(
+            lambda i: i >= 0
+            and self.config.set("whtai_member_id", self.whtai_member.itemData(i))
         )
-        form.addRow("Quiet time between remarks", cooldown)
+        card.row("I am", self.whtai_member)
 
-        daily = QSpinBox()
-        daily.setRange(0, 100)
-        daily.setSuffix(" per day")
-        daily.setValue(int(self.config.get("proactive_daily_limit", 6)))
-        daily.valueChanged.connect(lambda v: self.config.set("proactive_daily_limit", v))
-        form.addRow("Most remarks a day", daily)
+        card = page.card("Tasks")
+        card.row("Tell me about new tasks", self._check("whtai_notify_new"))
+        card.row(
+            "Nag me until I start them, every",
+            self._minutes("whtai_reminder_minutes", 240, 5),
+        )
+        card.row("Warn me about deadlines", self._check("whtai_notify_deadlines"))
+        card.row("Clock in when I start a task", self._check("whtai_auto_clock_in"))
 
-        titles = QCheckBox()
-        titles.setChecked(bool(self.config.get("awareness_read_window_titles", False)))
-        titles.toggled.connect(self._set_read_titles)
-        form.addRow("Read window titles", titles)
-        layout.addLayout(form)
+        card = page.card("The working day")
+        for text, key, maximum, step in (
+            ("Suggest a task when idle for", "whtai_idle_minutes", 240, 5),
+            ("Suggest a break after", "whtai_break_minutes", 720, 15),
+            ("Break is too long after", "whtai_long_break_minutes", 240, 5),
+            ("Suggest clocking out after", "whtai_clock_out_minutes", 1440, 30),
+        ):
+            card.row(text, self._minutes(key, maximum, step))
 
-        note = QLabel(
+        page.note(
+            "Glitch gets crosser each time you ignore a task. Ask for "
+            '"my tasks", or say "start the next task", "take a break" or "done with '
+            'this task". Glitch answers these itself and never shows your task list '
+            "to the AI model."
+        )
+
+        work.changed.connect(self._show_whtai)
+        work.key_checked.connect(self._on_whtai_key_checked)
+        self._show_whtai()
+        return page
+
+    def _save_whtai_key(self) -> None:
+        key = self.whtai_field.text().strip()
+        if not key:
+            return
+        self.whtai_save.setEnabled(False)
+        self.whtai_status.setText("Checking the key...")
+        self.work.save_key(key)
+
+    def _on_whtai_key_checked(self, accepted: bool, message: str) -> None:
+        self.whtai_save.setEnabled(True)
+        if accepted:
+            self.whtai_field.clear()
+            self._show_whtai()
+        else:
+            self.whtai_status.setText(message)
+
+    def _show_whtai(self) -> None:
+        work = self.work
+        name = work.member.name if work.member else ""
+        count = len(work.jobs)
+        self.whtai_status.setText(
+            {
+                NO_KEY: "Not connected. Create an API key in whtai and paste it here.",
+                CONNECTING: "Connecting...",
+                CONNECTED: f"Connected as {name}. {count} open task{'' if count == 1 else 's'}.",
+                NEEDS_MEMBER: "Connected. Choose who you are below.",
+                FAILED: work.error,
+            }[work.connection]
+        )
+        self.whtai_remove.setEnabled(work.connection != NO_KEY)
+        people = [("Whoever the key is for", 0)] + [
+            (f"{m.name} ({m.title})" if m.title else m.name, m.id) for m in work.team
+        ]
+        shown = [
+            (self.whtai_member.itemText(i), self.whtai_member.itemData(i))
+            for i in range(self.whtai_member.count())
+        ]
+        with QSignalBlocker(self.whtai_member):
+            if shown != people:
+                self.whtai_member.clear()
+                for label, member_id in people:
+                    self.whtai_member.addItem(label, member_id)
+            chosen = self.whtai_member.findData(self.config.get("whtai_member_id"))
+            self.whtai_member.setCurrentIndex(max(0, chosen))
+        self.whtai_member.setEnabled(bool(work.team))
+
+    def _behaviour_tab(self) -> Page:
+        page = Page("Behaviour")
+        card = page.card("Movement")
+        card.row("Autonomous movement", self._check("autonomous_movement"))
+        card.row("Roam across monitors", self._check("multi_monitor_roaming"))
+        card.row("Walk on windows", self._check("window_walking"))
+        card.row("Reaction frequency", self._scaled(
+            "reaction_frequency", 0, 30, 10, "{:.1f}x"
+        ))
+
+        card = page.card("Sleep")
+        card.row("Sleep when idle", self._check("sleep_enabled"))
+        card.row("Idle before sleep", self._number(
+            "idle_seconds_before_sleep", 10, 7200, " s", kind=float
+        ))
+
+        card = page.card("Sound")
+        card.row("Sound effects", self._check("sounds_enabled"))
+        card.row("Sound volume", self._scaled("sound_volume", 0, 100, 100, "{:.0%}"))
+        return page
+
+    def _awareness_tab(self) -> Page:
+        page = Page("Awareness")
+        card = page.card()
+        card.row("Notice what I'm doing", self._check("awareness_enabled"))
+        card.row("Write these lines with AI", self._check("awareness_ai_replies"))
+        self.titles_switch = Switch(bool(self.config.get("awareness_read_window_titles")))
+        self.titles_switch.toggled.connect(self._set_read_titles)
+        card.row("Read window titles", self.titles_switch)
+
+        card = page.card("Remarks")
+        card.row("Quiet time between remarks", self._number(
+            "proactive_cooldown_seconds", 60, 21600, " s", step=60, kind=float
+        ))
+        card.row("Most remarks a day", self._number(
+            "proactive_daily_limit", 0, 100, " per day"
+        ))
+        page.note(
             "Glitch only ever looks at which apps are running and which one is "
             "in front, plus how long you have been away. Window titles are off "
             "by default and are never sent anywhere. Setting the daily limit to "
             "0 keeps Glitch silent while still letting it react with a face."
         )
-        note.setWordWrap(True)
-        note.setStyleSheet("color: #888;")
-        layout.addWidget(note)
-        layout.addStretch(1)
         return page
 
-    def _actions_tab(self) -> QWidget:
-        page = QWidget()
-        layout = QVBoxLayout(page)
+    def _actions_tab(self) -> Page:
+        page = Page("Actions")
 
-        layout.addWidget(QLabel("Apps Glitch may open when asked"))
-        if sys.platform == "darwin":
-            hint = QLabel('Use the app\'s name, such as "Spotify", or a full path.')
-            hint.setStyleSheet("color: #888;")
-            layout.addWidget(hint)
+        card = page.card("Apps Glitch may open when asked")
         self.whitelist_table = QTableWidget(0, 2)
+        self.whitelist_table.setObjectName("table")
+        self.whitelist_table.setAccessibleName("Apps Glitch may open")
         self.whitelist_table.setHorizontalHeaderLabels(["Say this", "Runs this"])
         self.whitelist_table.setEditTriggers(QAbstractItemView.AllEditTriggers)
-        self.whitelist_table.horizontalHeader().setStretchLastSection(True)
+        self.whitelist_table.verticalHeader().hide()
+        header = self.whitelist_table.horizontalHeader()
+        header.setStretchLastSection(True)
+        header.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        header.setHighlightSections(False)
+        self.whitelist_table.setColumnWidth(0, 160)
+        self.whitelist_table.setFixedHeight(150)
         self._load_whitelist()
-        layout.addWidget(self.whitelist_table)
+        card.add(self.whitelist_table)
 
-        add = QPushButton("Add")
-        add.clicked.connect(lambda: self.whitelist_table.insertRow(
-            self.whitelist_table.rowCount()
-        ))
-        remove = QPushButton("Remove")
-        remove.clicked.connect(self._remove_whitelist_row)
-        save = QPushButton("Save apps")
-        save.clicked.connect(self._save_whitelist)
         row = QHBoxLayout()
-        row.addWidget(add)
-        row.addWidget(remove)
+        row.setSpacing(8)
+        row.addWidget(button("Add", lambda: self.whitelist_table.insertRow(
+            self.whitelist_table.rowCount()
+        )))
+        row.addWidget(button("Remove", self._remove_whitelist_row))
         row.addStretch(1)
-        row.addWidget(save)
-        layout.addLayout(row)
+        row.addWidget(button("Save apps", self._save_whitelist))
+        card.add(row)
 
-        note = QLabel(
+        if sys.platform == "darwin":
+            page.note('Use the app\'s name, such as "Spotify", or a full path.')
+        page.note(
             "Glitch will only start something listed here, and runs it directly "
             "rather than through a command line. Notepad, calculator and paint "
             "work without being listed."
         )
-        note.setWordWrap(True)
-        note.setStyleSheet("color: #888;")
-        layout.addWidget(note)
 
-        layout.addWidget(QLabel("Pending reminders"))
+        card = page.card("Pending reminders")
         self.reminder_list = QListWidget()
+        self.reminder_list.setObjectName("list")
+        self.reminder_list.setAccessibleName("Pending reminders")
+        self.reminder_list.setFixedHeight(76)
         self._load_reminders()
-        layout.addWidget(self.reminder_list)
-
-        clear_reminders = QPushButton("Cancel all reminders")
-        clear_reminders.clicked.connect(self._clear_reminders)
-        layout.addWidget(clear_reminders)
+        card.add(self.reminder_list)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(button("Cancel all reminders", self._clear_reminders))
+        card.add(row)
         return page
 
     def _load_whitelist(self) -> None:
@@ -403,55 +526,36 @@ class SettingsWindow(QDialog):
         self._load_reminders()
         QMessageBox.information(self, APP_NAME, f"{cancelled} reminder(s) cancelled.")
 
-    def _appearance_tab(self) -> QWidget:
-        page = QWidget()
-        form = QFormLayout(page)
-
-        scale = _slider(30, 400, int(float(self.config.get("pet_scale")) * 100))
-        scale_label = QLabel(f"{scale.value() / 100:.2f}x")
-        scale.valueChanged.connect(
-            lambda v: (
-                self.config.set("pet_scale", v / 100.0),
-                scale_label.setText(f"{v / 100:.2f}x"),
-            )
-        )
-        scale_row = QHBoxLayout()
-        scale_row.addWidget(scale, 1)
-        scale_row.addWidget(scale_label)
-        form.addRow("Pet size", scale_row)
-
-        animation_speed = _slider(25, 300, int(float(self.config.get("animation_speed", 1.0)) * 100))
-        animation_speed.valueChanged.connect(
-            lambda v: self.config.set("animation_speed", v / 100.0)
-        )
-        form.addRow("Animation speed", animation_speed)
+    def _appearance_tab(self) -> Page:
+        page = Page("Appearance")
+        card = page.card()
+        card.row("Pet size", self._scaled("pet_scale", 30, 400, 100, "{:.2f}x"))
+        card.row("Animation speed", self._scaled(
+            "animation_speed", 25, 300, 100, "{:.2f}x"
+        ))
         return page
 
-    def _advanced_tab(self) -> QWidget:
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        form = QFormLayout()
-
-        debug = QCheckBox()
-        debug.setChecked(bool(self.config.get("debug", False)))
+    def _advanced_tab(self) -> Page:
+        page = Page("Advanced")
+        debug = Switch(bool(self.config.get("debug", False)))
         debug.toggled.connect(self._set_debug)
-        form.addRow("Debug logging", debug)
-        layout.addLayout(form)
+        page.card().row("Debug logging", debug)
 
-        reset = QPushButton("Reset configuration")
-        reset.clicked.connect(self._reset_config)
-        layout.addWidget(reset)
-
-        clear = QPushButton("Clear conversations and memory")
-        clear.clicked.connect(self._clear_memory)
-        layout.addWidget(clear)
-
+        card = page.card("Reset")
+        card.row(
+            "Reset configuration",
+            button("Reset...", self._reset_config, "danger"),
+            "Puts every setting back to its default.",
+        )
+        remembered = ""
         if self.db is not None and self.db.available:
-            stored = QLabel(f"{len(self.db.memories(limit=1000))} remembered fact(s)")
-            stored.setStyleSheet("color: #888;")
-            layout.addWidget(stored)
-
-        layout.addStretch(1)
+            count = len(self.db.memories(limit=1000))
+            remembered = f"{count} remembered fact{'' if count == 1 else 's'}."
+        card.row(
+            "Clear conversations and memory",
+            button("Clear...", self._clear_memory, "danger"),
+            remembered,
+        )
         return page
 
     # ------------------------------------------------------------- handlers
@@ -476,7 +580,8 @@ class SettingsWindow(QDialog):
                 "on, in which case they may be sent to the model.",
             )
             if confirm != QMessageBox.Yes:
-                self.config.set("awareness_read_window_titles", False)
+                # Switching it back off also stores that.
+                self.titles_switch.setChecked(False)
                 return
         self.config.set("awareness_read_window_titles", enabled)
 

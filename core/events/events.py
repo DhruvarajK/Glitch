@@ -47,6 +47,7 @@ class EventType(str, Enum):
     # Actions Glitch carried out locally
     TOOL_PERFORMED = "tool.performed"
     REMINDER_FIRED = "tool.reminder_fired"
+    WORK_ALERT = "work.alert"
 
     # Environment / app
     SCREEN_CONFIGURATION_CHANGED = "screen.configuration_changed"
