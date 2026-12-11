@@ -1,7 +1,7 @@
 """Process names to the handful of categories Glitch actually reacts to.
 
-Only the executable name is ever consulted. An unknown process maps to None
-and is ignored, which keeps the pet quiet about everything it does not
+Only the executable name (on macOS, the app's bundle identifier) is ever
+consulted. An unknown process maps to None and is ignored, which keeps the pet quiet about everything it does not
 recognise rather than guessing.
 """
 from __future__ import annotations
@@ -98,6 +98,115 @@ APP_CATEGORIES: dict[str, str] = {
     "obs64.exe": "video",
 }
 
+# The same thing for macOS, keyed by bundle identifier. See sensors_mac.py.
+MAC_APP_CATEGORIES: dict[str, str] = {
+    # Editors and IDEs
+    "com.apple.dt.xcode": "coding",
+    "com.microsoft.vscode": "coding",
+    "com.microsoft.vscodeinsiders": "coding",
+    "com.vscodium": "coding",
+    "com.todesktop.230313mzl4w4u92": "coding",  # Cursor
+    "com.exafunction.windsurf": "coding",
+    "com.google.android.studio": "coding",
+    "com.jetbrains.pycharm": "coding",
+    "com.jetbrains.pycharm.ce": "coding",
+    "com.jetbrains.intellij": "coding",
+    "com.jetbrains.intellij.ce": "coding",
+    "com.jetbrains.webstorm": "coding",
+    "com.jetbrains.rider": "coding",
+    "com.jetbrains.clion": "coding",
+    "com.jetbrains.goland": "coding",
+    "com.jetbrains.phpstorm": "coding",
+    "com.sublimetext.4": "coding",
+    "com.sublimetext.3": "coding",
+    "com.barebones.bbedit": "coding",
+    "com.panic.nova": "coding",
+    "dev.zed.zed": "coding",
+    # Terminals
+    "com.apple.terminal": "terminal",
+    "com.googlecode.iterm2": "terminal",
+    "com.mitchellh.ghostty": "terminal",
+    "com.github.wez.wezterm": "terminal",
+    "dev.warp.warp-stable": "terminal",
+    "net.kovidgoyal.kitty": "terminal",
+    "org.alacritty": "terminal",
+    "co.zeit.hyper": "terminal",
+    # Browsers
+    "com.apple.safari": "browser",
+    "com.google.chrome": "browser",
+    "com.microsoft.edgemac": "browser",
+    "org.mozilla.firefox": "browser",
+    "com.brave.browser": "browser",
+    "com.operasoftware.opera": "browser",
+    "com.vivaldi.vivaldi": "browser",
+    "company.thebrowser.browser": "browser",  # Arc
+    # Music
+    "com.apple.music": "music",
+    "com.spotify.client": "music",
+    "com.deezer.deezer-desktop": "music",
+    "com.tidal.desktop": "music",
+    # Games and launchers
+    "com.valvesoftware.steam": "gaming",
+    "com.epicgames.epicgameslauncher": "gaming",
+    "com.gog.galaxy": "gaming",
+    "net.battle.app": "gaming",
+    "com.apple.games": "gaming",
+    "com.apple.chess": "gaming",
+    # Calls
+    "us.zoom.xos": "meeting",
+    "com.microsoft.teams": "meeting",
+    "com.microsoft.teams2": "meeting",
+    "com.webex.meetingmanager": "meeting",
+    "com.apple.facetime": "meeting",
+    # Chat
+    "com.apple.mobilesms": "chat",
+    "com.hnc.discord": "chat",
+    "com.tinyspeck.slackmacgap": "chat",
+    "ru.keepcoder.telegram": "chat",
+    "org.telegram.desktop": "chat",
+    "net.whatsapp.whatsapp": "chat",
+    "org.whispersystems.signal-desktop": "chat",
+    # Design and media production
+    "com.adobe.photoshop": "design",
+    "com.adobe.illustrator": "design",
+    "com.adobe.aftereffects": "design",
+    "com.figma.desktop": "design",
+    "com.bohemiancoding.sketch3": "design",
+    "com.apple.finalcut": "design",
+    "com.apple.imovieapp": "design",
+    "com.blackmagic-design.davinciresolve": "design",
+    "org.blenderfoundation.blender": "design",
+    "org.gimp.gimp-2.10": "design",
+    "org.kde.krita": "design",
+    # Writing and notes
+    "com.apple.notes": "writing",
+    "com.apple.textedit": "writing",
+    "com.apple.iwork.pages": "writing",
+    "com.apple.pages": "writing",
+    "com.microsoft.word": "writing",
+    "notion.id": "writing",
+    "md.obsidian": "writing",
+    "abnerworks.typora": "writing",
+    "net.shinyfrog.bear": "writing",
+    # Documents and spreadsheets
+    "com.apple.preview": "office",
+    "com.apple.iwork.numbers": "office",
+    "com.apple.numbers": "office",
+    "com.apple.iwork.keynote": "office",
+    "com.apple.keynote": "office",
+    "com.microsoft.excel": "office",
+    "com.microsoft.powerpoint": "office",
+    "com.microsoft.onenote.mac": "office",
+    "com.adobe.acrobat.pro": "office",
+    "com.adobe.reader": "office",
+    # Video
+    "org.videolan.vlc": "video",
+    "com.colliderli.iina": "video",
+    "com.apple.quicktimeplayerx": "video",
+    "com.apple.tv": "video",
+    "com.obsproject.obs-studio": "video",
+}
+
 # How a category is described to the model and in canned lines.
 CATEGORY_LABELS: dict[str, str] = {
     "coding": "a code editor",
@@ -118,10 +227,11 @@ QUIET_CATEGORIES = frozenset({"meeting", "gaming", "video"})
 
 
 def categorise(process: str | None) -> str | None:
-    """The category for an executable name, or None when unrecognised."""
+    """The category for an executable name or bundle id, or None if unrecognised."""
     if not process:
         return None
-    return APP_CATEGORIES.get(process.strip().lower())
+    name = process.strip().lower()
+    return APP_CATEGORIES.get(name) or MAC_APP_CATEGORIES.get(name)
 
 
 def label_for(category: str | None) -> str:

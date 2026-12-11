@@ -99,6 +99,13 @@ class AnimationController:
                 self._emit_finished()
                 return
 
+    def seconds_to_next_frame(self) -> float | None:
+        """How long the current frame stays up, or None when it is the last."""
+        clip = self.registry.clip_for(self._spec.name)
+        if self._finished or clip.frame_count <= 1:
+            return None
+        return max(0.0, self._frame_duration(clip) - self._elapsed) / self.speed
+
     def _frame_duration(self, clip: LoadedClip) -> float:
         if self._spec.fps:
             return 1.0 / float(self._spec.fps)

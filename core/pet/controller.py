@@ -90,6 +90,7 @@ class PetController:
         self._drag_pending = False
         self._dragging = False
         self._standing_on: int | None = None
+        self._moved = False
 
         self.screens.configuration_changed.connect(self._on_screens_changed)
         config.on_change(self._on_config_changed)
@@ -110,6 +111,20 @@ class PetController:
     @property
     def dragging(self) -> bool:
         return self._dragging
+
+    @property
+    def in_motion(self) -> bool:
+        """True while Glitch is, or is about to be, changing position.
+
+        Anything else only needs a tick when the next animation frame is due.
+        """
+        return (
+            self._moved
+            or self._dragging
+            or self._drag_pending
+            or self.state in (PetState.WALKING, PetState.RUNNING)
+            or self.physics.is_moving()
+        )
 
     def _initial_position(self) -> tuple[float, float]:
         saved = self.config.get("last_position")
@@ -141,6 +156,15 @@ class PetController:
         y = self.y if reference_y is None else float(reference_y)
         desktop = self.screens.floor_for(self.x + self.width / 2, y, self.height)
         if self.platforms is None or not self.config.get("window_walking", True):
+            return desktop, None
+        if (
+            reference_y is None
+            and self._standing_on is None
+            and self.physics.body.on_ground
+            and abs(self.y - desktop) < 1.0
+        ):
+            # Already on the desktop floor: every window edge is above Glitch
+            # and would be passed through, so the desktop need not be read.
             return desktop, None
         return find_floor(
             foot_x=self.x + self.width / 2,
@@ -323,6 +347,7 @@ class PetController:
 
     # ---------------------------------------------------------------- tick
     def update(self, dt: float) -> None:
+        before = (self.x, self.y)
         self.states.update(dt)
         if (
             self.state in TRANSIENT_STATES
@@ -344,6 +369,8 @@ class PetController:
         self._sync_size()
         self.animation.set_mirrored(self.facing < 0)
         self.animation.update(dt)
+        # Covers riding a window that the user is dragging around.
+        self._moved = (self.x, self.y) != before
 
     def _step_physics(self, dt: float) -> None:
         bounds = self.screens.screen_at(self.x + self.width / 2, self.y + self.height / 2)

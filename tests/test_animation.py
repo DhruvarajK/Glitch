@@ -3,7 +3,7 @@ import json
 import pytest
 
 from core.animation.controller import AnimationController
-from core.animation.registry import AnimationRegistry
+from core.animation.registry import MAX_CACHED_CLIPS, AnimationRegistry
 
 
 # ------------------------------------------------------------------ registry
@@ -159,3 +159,43 @@ def test_speed_scales_playback(registry):
         slow.update(1 / 30)
     assert fast.finished
     assert not slow.finished
+
+
+# ------------------------------------------------------------ cost of frames
+def test_the_next_frame_time_counts_down(registry):
+    controller = AnimationController(registry)  # idle, 12 fps
+    assert controller.seconds_to_next_frame() == pytest.approx(1 / 12)
+    controller.update(0.05)
+    assert controller.seconds_to_next_frame() == pytest.approx(1 / 12 - 0.05)
+
+
+def test_dense_displays_get_more_pixels_at_the_same_size(qt_gui_app):
+    plain = AnimationRegistry(target_height=64).clip("idle")
+    dense = AnimationRegistry(target_height=64, pixel_ratio=2.0).clip("idle")
+    assert (dense.width, dense.height) == (plain.width, plain.height)
+    assert dense.frames[0].height() == plain.frames[0].height() * 2
+    assert dense.frames[0].deviceIndependentSize().toSize() == plain.frames[0].size()
+
+
+def test_the_sprite_cache_is_bounded(qt_gui_app):
+    registry = AnimationRegistry(target_height=16)
+    for name in registry.clip_names():
+        registry.clip(name)
+    assert len(registry._cache) == MAX_CACHED_CLIPS
+
+
+def test_a_small_copy_of_each_sheet_is_kept(qt_gui_app, sprite_cache):
+    first = AnimationRegistry(target_height=64).clip("idle")
+    copies = list((sprite_cache / "sprites").glob("hero-idle-*.png"))
+    assert len(copies) == 1
+
+    again = AnimationRegistry(target_height=64).clip("idle")
+    assert again.frame_count == first.frame_count
+    assert again.frames[0].size() == first.frames[0].size()
+
+
+def test_sprites_load_without_a_usable_cache(qt_gui_app, tmp_path, monkeypatch):
+    blocked = tmp_path / "file"
+    blocked.write_text("not a directory")
+    monkeypatch.setattr("core.animation.sprite_loader.CACHE_DIR", blocked)
+    assert AnimationRegistry(target_height=64).clip("idle").frame_count > 1

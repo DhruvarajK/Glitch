@@ -23,6 +23,8 @@ log = get_logger("awareness")
 
 # How often the machine is read. Slow enough to be invisible in Task Manager.
 POLL_INTERVAL_MS = 2000
+# Used once the user has left the desk: the only news then is their return.
+AWAY_POLL_INTERVAL_MS = 10_000
 
 # Away for this long counts as having left the desk.
 IDLE_THRESHOLD = 300.0
@@ -140,6 +142,13 @@ class EnvironmentMonitor(QObject):
             return None
         current = self._read()
         previous, self._previous = self._previous, current
+        interval = (
+            AWAY_POLL_INTERVAL_MS
+            if current.idle_seconds >= IDLE_THRESHOLD
+            else POLL_INTERVAL_MS
+        )
+        if self._timer.isActive() and self._timer.interval() != interval:
+            self._timer.setInterval(interval)
         if previous is None:
             return None
 

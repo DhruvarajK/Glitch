@@ -1,6 +1,7 @@
 """Glitch — an AI desktop pet. Entry point."""
 from __future__ import annotations
 
+import os
 import sys
 
 from PySide6.QtCore import Qt
@@ -8,6 +9,7 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from core.persistence.config import ConfigManager
+from core.utils import macos
 from core.utils.constants import APP_NAME, APP_ORG, APP_VERSION, ICONS_DIR
 from core.utils.logger import setup_logging
 
@@ -23,12 +25,18 @@ def main() -> int:
         except Exception:
             pass
 
+    # On macOS, Qt would otherwise make a script a full Dock app and pull it in
+    # front of whatever the user is doing. Glitch should just appear.
+    if sys.platform == "darwin":
+        os.environ.setdefault("QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM", "1")
+
     # Read config before Qt starts so the log level is right from the first line.
     config = ConfigManager()
     log = setup_logging(debug=bool(config.get("debug")))
 
     QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
     app = QApplication(sys.argv)
+    macos.hide_dock_icon()
     app.setApplicationName(APP_NAME)
     app.setApplicationVersion(APP_VERSION)
     app.setOrganizationName(APP_ORG)

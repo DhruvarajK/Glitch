@@ -1,13 +1,15 @@
 """Reading the machine.
 
-Everything Windows-specific is confined to this module and every call is
-optional: if `pywin32` or `psutil` is missing, or a call is refused, the sensor
-degrades to a snapshot full of Nones and the pet simply notices less.
+Everything Windows-specific is confined to this module, and everything
+macOS-specific to `sensors_mac.py`. Every call is optional: if a platform
+library or `psutil` is missing, or a call is refused, the sensor degrades to a
+snapshot full of Nones and the pet simply notices less.
 """
 from __future__ import annotations
 
+import sys
 import time
-from datetime import date, datetime
+from datetime import datetime
 
 from core.awareness.signals import Snapshot
 from core.utils.logger import get_logger
@@ -48,6 +50,35 @@ class Sensor:
         """Release anything held open. The base sensor holds nothing."""
 
 
+class BatteryReader:
+    """Battery level, re-read only occasionally because it changes slowly."""
+
+    TTL = 30.0
+
+    def __init__(self) -> None:
+        self._value: tuple[float | None, bool | None] = (None, None)
+        self._read_at: float | None = None
+
+    def read(self) -> tuple[float | None, bool | None]:
+        now = time.monotonic()
+        if self._read_at is None or now - self._read_at >= self.TTL:
+            self._value = self._query()
+            self._read_at = now
+        return self._value
+
+    @staticmethod
+    def _query() -> tuple[float | None, bool | None]:
+        if psutil is None:
+            return None, None
+        try:
+            battery = psutil.sensors_battery()
+        except Exception:
+            return None, None
+        if battery is None:
+            return None, None  # a desktop with no battery at all
+        return float(battery.percent), bool(battery.power_plugged)
+
+
 class WindowsSensor(Sensor):
     """Foreground app, running processes, input idle time and battery."""
 
@@ -60,10 +91,12 @@ class WindowsSensor(Sensor):
         self._process_cache: frozenset[str] = frozenset()
         self._process_cache_at = 0.0
         self._process_cache_ttl = 10.0
+        self._battery = BatteryReader()
 
     def snapshot(self) -> Snapshot:
         now = datetime.now()
         foreground, title, fullscreen = self._foreground()
+        percent, charging = self._battery.read()
         return Snapshot(
             at=time.monotonic(),
             day=now.date().toordinal(),
@@ -72,8 +105,8 @@ class WindowsSensor(Sensor):
             foreground_title=title if self.read_titles else None,
             running=self._running(),
             idle_seconds=self._idle_seconds(),
-            battery_percent=self._battery()[0],
-            battery_charging=self._battery()[1],
+            battery_percent=percent,
+            battery_charging=charging,
             fullscreen=fullscreen,
         )
 
@@ -152,21 +185,14 @@ class WindowsSensor(Sensor):
         except Exception:
             return 0.0
 
-    # -------------------------------------------------------------- battery
-    def _battery(self) -> tuple[float | None, bool | None]:
-        if psutil is None:
-            return None, None
-        try:
-            battery = psutil.sensors_battery()
-        except Exception:
-            return None, None
-        if battery is None:
-            return None, None  # a desktop with no battery at all
-        return float(battery.percent), bool(battery.power_plugged)
-
 
 def create_sensor(*, read_titles: bool = False) -> Sensor:
     """The best sensor this machine supports."""
+    if sys.platform == "darwin":
+        from core.awareness import sensors_mac
+
+        if sensors_mac.AVAILABLE:
+            return sensors_mac.MacSensor(read_titles=read_titles)
     if win32gui is None and psutil is None:
         log.info("No environment sensors available; awareness limited to the clock")
         return Sensor()

@@ -1,6 +1,7 @@
 """Reading the desktop's open windows so Glitch has something to stand on.
 
-Everything Win32-specific lives here. Without pywin32, or on a machine whose
+Everything Win32-specific lives here; macOS has its own source in
+`mac_windows.py`. Without pywin32, or on a machine whose
 monitors cannot be matched up, the source reports no platforms at all and
 Glitch walks on the desktop exactly as it did before.
 """
@@ -8,14 +9,20 @@ from __future__ import annotations
 
 import ctypes
 import os
-import time
+import sys
 from ctypes import wintypes
 
 from PySide6.QtGui import QGuiApplication
 
 from core.screen.geometry import Rect
 from core.screen.manager import ScreenManager
-from core.screen.platforms import Platform
+from core.screen.platforms import (
+    MAX_PLATFORMS,
+    MIN_PLATFORM_HEIGHT,
+    MIN_PLATFORM_WIDTH,
+    CachedPlatformSource,
+    Platform,
+)
 from core.utils.logger import get_logger
 
 log = get_logger("platforms")
@@ -58,26 +65,15 @@ EXCLUDED_CLASSES = frozenset(
     }
 )
 
-# Anything smaller is a tooltip or a splash screen, not somewhere to stand.
-MIN_PLATFORM_WIDTH = 160
-MIN_PLATFORM_HEIGHT = 100
-# Only the front of the stack can be stood on, and the cap bounds the cost of
-# the occlusion test in core.screen.platforms.
-MAX_PLATFORMS = 40
-# Windows move while being dragged, so this is refreshed often enough to keep
-# up without rescanning the desktop on every one of the 30 frames per second.
-REFRESH_SECONDS = 0.15
 
-
-class WindowPlatformSource:
+class WindowPlatformSource(CachedPlatformSource):
     """Lists the window top edges Glitch can currently stand on."""
 
     def __init__(self, screens: ScreenManager) -> None:
+        super().__init__()
         self.screens = screens
         self._own_pid = os.getpid()
         self._monitors: list[tuple[Rect, Rect]] = []
-        self._cache: list[Platform] = []
-        self._cached_at = 0.0
 
         self._refresh_monitors()
         screens.configuration_changed.connect(self._refresh_monitors)
@@ -187,21 +183,6 @@ class WindowPlatformSource:
         return Rect(round(lx), round(ly), round(rx - lx), round(ry - ly))
 
     # --------------------------------------------------------------- scanning
-    def platforms(self) -> list[Platform]:
-        """The current platforms, front to back, rescanned at most every tick."""
-        if not self.available:
-            return []
-        now = time.monotonic()
-        if now - self._cached_at < REFRESH_SECONDS:
-            return self._cache
-        self._cache = self._scan()
-        self._cached_at = now
-        return self._cache
-
-    def invalidate(self) -> None:
-        """Force the next call to rescan, whatever the cache says."""
-        self._cached_at = 0.0
-
     def _scan(self) -> list[Platform]:
         found: list[Platform] = []
 
@@ -275,9 +256,15 @@ class WindowPlatformSource:
         return status == 0 and value.value != 0
 
 
-def create_platform_source(screens: ScreenManager) -> WindowPlatformSource | None:
+def create_platform_source(screens: ScreenManager) -> CachedPlatformSource | None:
     """A source for this machine, or None when windows cannot be read."""
-    source = WindowPlatformSource(screens)
+    source: CachedPlatformSource
+    if sys.platform == "darwin":
+        from core.screen.mac_windows import MacPlatformSource
+
+        source = MacPlatformSource()
+    else:
+        source = WindowPlatformSource(screens)
     if not source.available:
         log.info("Window walking unavailable; Glitch will stay on the desktop")
         return None

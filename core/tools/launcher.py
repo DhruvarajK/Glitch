@@ -15,19 +15,36 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
+from pathlib import Path
 
 from core.persistence.config import ConfigManager
 from core.utils.logger import get_logger
 
 log = get_logger("launcher")
 
-# Ships with Windows, so these work on any machine without configuration.
-DEFAULT_WHITELIST: dict[str, str] = {
+# Ships with the system, so these work on any machine without configuration.
+WINDOWS_WHITELIST: dict[str, str] = {
     "notepad": "notepad.exe",
     "calculator": "calc.exe",
     "paint": "mspaint.exe",
 }
+MAC_WHITELIST: dict[str, str] = {
+    "notepad": "TextEdit",
+    "textedit": "TextEdit",
+    "notes": "Notes",
+    "calculator": "Calculator",
+}
+DEFAULT_WHITELIST = MAC_WHITELIST if sys.platform == "darwin" else WINDOWS_WHITELIST
+
+# Where an entry that is just an app's name is looked for on macOS.
+MAC_APP_DIRS = (
+    Path("/Applications"),
+    Path.home() / "Applications",
+    Path("/System/Applications"),
+    Path("/System/Applications/Utilities"),
+)
 
 # Names people use that do not match the whitelist key they mean.
 ALIASES: dict[str, str] = {
@@ -52,6 +69,28 @@ def _normalise(name: str) -> str:
         if name.startswith(prefix):
             name = name[len(prefix):]
     return ALIASES.get(name, name)
+
+
+def _find_mac_app(command: str) -> Path | None:
+    """The .app bundle for "Spotify", "Spotify.app" or a full path to one."""
+    name = command if command.endswith(".app") else f"{command}.app"
+    if "/" in command:
+        path = Path(name).expanduser()
+        return path if path.is_absolute() and path.is_dir() else None
+    for folder in MAC_APP_DIRS:
+        if (folder / name).is_dir():
+            return folder / name
+    return None
+
+
+def _arguments(command: str) -> list[str] | None:
+    """The argument vector that starts `command`, or None when it is missing."""
+    if sys.platform == "darwin":
+        bundle = _find_mac_app(command)
+        if bundle is not None:
+            return ["/usr/bin/open", "-a", str(bundle)]
+    # A bare executable name has to exist on PATH; a full path has to exist.
+    return [command] if shutil.which(command) else None
 
 
 class AppLauncher:
@@ -90,15 +129,15 @@ class AppLauncher:
                 "Add more in Settings.",
             )
 
-        # A bare executable name has to exist on PATH; a full path has to exist.
-        if not shutil.which(command):
+        arguments = _arguments(command)
+        if arguments is None:
             return LaunchResult(False, f"I couldn't find {name} on this machine.")
 
         try:
             # No shell: the command is a program plus arguments, never a string
             # the operating system re-parses.
             subprocess.Popen(
-                [command],
+                arguments,
                 shell=False,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,

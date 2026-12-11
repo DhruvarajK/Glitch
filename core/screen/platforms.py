@@ -2,10 +2,11 @@
 
 Open windows are treated as one-way platforms: Glitch lands on the top edge of
 a window it falls onto, walks along it, and drops off once it runs out. Nothing
-here touches Win32 or Qt, so the rules are plain geometry and unit testable.
+here touches Win32, Quartz or Qt, so the rules are plain geometry and unit testable.
 """
 from __future__ import annotations
 
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol
@@ -19,6 +20,19 @@ LAND_TOLERANCE = 2.0
 # it is dragged or resized looks right; a jump larger than this is more likely
 # a window swapping places, so Glitch falls off instead of teleporting.
 MAX_RIDE_UP = 240.0
+
+# Anything smaller is a tooltip or a splash screen, not somewhere to stand.
+MIN_PLATFORM_WIDTH = 160
+MIN_PLATFORM_HEIGHT = 100
+# Only the front of the stack can be stood on, and the cap bounds the cost of
+# the occlusion test below.
+MAX_PLATFORMS = 40
+# Windows move while being dragged, so they are re-read often enough to keep up
+# without rescanning the desktop on every frame. Once nothing has moved for a
+# while the desktop is read half as often.
+REFRESH_SECONDS = 0.15
+SETTLED_REFRESH_SECONDS = 0.3
+SETTLED_AFTER_SECONDS = 3.0
 
 
 @dataclass(frozen=True)
@@ -34,6 +48,44 @@ class PlatformSource(Protocol):
 
     def platforms(self) -> Sequence[Platform]:
         ...
+
+
+class CachedPlatformSource:
+    """Shared refresh policy; each operating system supplies `_scan`."""
+
+    def __init__(self) -> None:
+        self._cache: list[Platform] = []
+        self._cached_at = 0.0
+        self._changed_at = 0.0
+
+    @property
+    def available(self) -> bool:
+        """False when this machine cannot be read, or read reliably."""
+        return False
+
+    def platforms(self) -> list[Platform]:
+        """The current platforms, front to back, rescanned when stale."""
+        if not self.available:
+            return []
+        now = time.monotonic()
+        settled = now - self._changed_at > SETTLED_AFTER_SECONDS
+        if now - self._cached_at < (
+            SETTLED_REFRESH_SECONDS if settled else REFRESH_SECONDS
+        ):
+            return self._cache
+        found = self._scan()
+        if found != self._cache:
+            self._changed_at = now
+        self._cache = found
+        self._cached_at = now
+        return self._cache
+
+    def invalidate(self) -> None:
+        """Force the next call to rescan, whatever the cache says."""
+        self._cached_at = 0.0
+
+    def _scan(self) -> list[Platform]:
+        raise NotImplementedError
 
 
 def _covered(platforms: Sequence[Platform], index: int, x: float, y: float) -> bool:

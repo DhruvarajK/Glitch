@@ -29,6 +29,7 @@ from core.tools.activity import SPOKEN, ActivityTracker
 from core.tools.launcher import AppLauncher
 from core.tools.reminders import ReminderService
 from core.tools.runner import ToolResult, ToolRunner
+from core.utils import macos
 from core.utils.constants import APP_NAME, BASE_PET_HEIGHT, DATA_DIR
 from core.utils.logger import get_logger
 from core.utils.sounds import SoundPlayer
@@ -41,9 +42,15 @@ from ui.widgets.chat_input import ChatInput
 
 log = get_logger("app")
 
-# ~30 Hz. Animations top out at 16 fps, so a faster tick would only burn
-# wakeups without changing what the user sees.
+# ~30 Hz, used only while Glitch is moving. Animations top out at 16 fps, so a
+# faster tick would only burn wakeups without changing what the user sees.
 TICK_INTERVAL_MS = 33
+# Standing still, the next tick waits for the next animation frame. The cap
+# keeps the behaviour engine responsive, and stays below Clock's max delta so
+# no time is lost.
+MAX_STILL_INTERVAL_MS = 240
+# Covered by another window, on another space, or with the display off.
+UNSEEN_INTERVAL_MS = 1000
 PERSIST_INTERVAL_MS = 60_000
 
 # Stands in for the user's turn when Glitch speaks first. The situation goes
@@ -68,8 +75,13 @@ class GlitchApplication:
         self.screens = ScreenManager()
         self.database = Database()
 
-        scale = float(self.config.get("pet_scale", 1.0))
-        self.registry = AnimationRegistry(target_height=int(BASE_PET_HEIGHT * scale))
+        scale = float(self.config.get("pet_scale"))
+        self.registry = AnimationRegistry(
+            target_height=int(BASE_PET_HEIGHT * scale),
+            # Retina displays have twice the pixels; without this the sprites
+            # are stretched to fill them and look soft.
+            pixel_ratio=qt_app.devicePixelRatio() if macos.IS_MACOS else 1.0,
+        )
         self.registry.preload(["idle", "walk"])
 
         self.platforms = create_platform_source(self.screens)
@@ -100,6 +112,7 @@ class GlitchApplication:
         self.window = PetWindow(always_on_top=bool(self.config.get("always_on_top")))
         self.window.set_click_through(bool(self.config.get("click_through")))
         self.bubble = ChatBubble()
+        self.bubble.on_layout = self._place_bubble
         self.chat_input = ChatInput(self.send_message)
         self.settings_window: SettingsWindow | None = None
         self._connect_window()
@@ -135,9 +148,19 @@ class GlitchApplication:
         self.config.on_change(self._on_config_changed)
 
         self._clock = Clock()
+        # Single-shot: each tick decides how long the next one can wait.
         self._timer = QTimer()
-        self._timer.setTimerType(Qt.PreciseTimer)
+        self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._tick)
+        self._shut_down = False
+        # Logging out, or quitting from outside the tray, must save state too.
+        qt_app.aboutToQuit.connect(self.shutdown)
+        for event in (
+            EventType.PET_STATE_CHANGED,
+            EventType.USER_DRAG_STARTED,
+            EventType.CONFIG_CHANGED,
+        ):
+            self.bus.subscribe(event, lambda e: self._tick_soon())
         self._persist_timer = QTimer()
         self._persist_timer.timeout.connect(self._persist_state)
 
@@ -151,7 +174,7 @@ class GlitchApplication:
         self.window.show()
         self.tray.show()
         self._clock.reset()
-        self._timer.start(TICK_INTERVAL_MS)
+        self._schedule_tick(TICK_INTERVAL_MS)
         self._persist_timer.start(PERSIST_INTERVAL_MS)
         self.awareness.start()
         self.reminders.start()
@@ -175,6 +198,9 @@ class GlitchApplication:
         )
 
     def shutdown(self) -> None:
+        if self._shut_down:
+            return
+        self._shut_down = True
         log.info("Shutting down")
         self._timer.stop()
         self._persist_timer.stop()
@@ -200,7 +226,7 @@ class GlitchApplication:
             self.window.show()
             self._clock.reset()
             if not self._timer.isActive():
-                self._timer.start(TICK_INTERVAL_MS)
+                self._schedule_tick(TICK_INTERVAL_MS)
         else:
             self.window.hide()
             self.bubble.dismiss()
@@ -208,26 +234,64 @@ class GlitchApplication:
         self.tray.set_pet_visible(visible)
 
     # ----------------------------------------------------------------- tick
+    def _next_interval(self) -> int:
+        """Milliseconds until something on screen could change."""
+        if not self.window.exposed:
+            return UNSEEN_INTERVAL_MS
+        if self.pet.in_motion:
+            return TICK_INTERVAL_MS
+        remaining = self.pet.animation.seconds_to_next_frame()
+        if remaining is None:
+            return MAX_STILL_INTERVAL_MS
+        # Coarse timers may fire 5% early, and a tick just before the frame is
+        # due is wasted, so aim slightly late. The animation makes up the time.
+        return max(
+            TICK_INTERVAL_MS, min(int(remaining * 1060) + 1, MAX_STILL_INTERVAL_MS)
+        )
+
+    def _schedule_tick(self, interval: int) -> None:
+        # A coarse timer lets the system batch wakeups; motion needs a precise one.
+        self._timer.setTimerType(
+            Qt.PreciseTimer if interval <= TICK_INTERVAL_MS else Qt.CoarseTimer
+        )
+        self._timer.start(interval)
+
+    def _tick_soon(self) -> None:
+        """Cut a long wait short because something has just happened."""
+        if self._timer.isActive() and self._timer.remainingTime() > TICK_INTERVAL_MS:
+            self._schedule_tick(TICK_INTERVAL_MS)
+
     def _tick(self) -> None:
+        try:
+            self._advance()
+        finally:
+            # One bad frame must not stop the ones after it.
+            if not self._shut_down and self.window.isVisible():
+                self._schedule_tick(self._next_interval())
+
+    def _advance(self) -> None:
         dt = self._clock.tick()
         self.pet.update(dt)
         self.window.render_frame(
             self.pet.animation.current_pixmap(), self.pet.x, self.pet.y
         )
         if self.bubble.isVisible():
-            screen = self.screens.screen_at(
-                self.pet.x + self.pet.width / 2, self.pet.y + self.pet.height / 2
-            )
-            self.bubble.follow(
-                self.pet.x,
-                self.pet.y,
-                self.pet.width,
-                self.pet.height,
-                screen.left,
-                screen.right,
-                screen.top,
-                screen.bottom,
-            )
+            self._place_bubble()
+
+    def _place_bubble(self) -> None:
+        screen = self.screens.screen_at(
+            self.pet.x + self.pet.width / 2, self.pet.y + self.pet.height / 2
+        )
+        self.bubble.follow(
+            self.pet.x,
+            self.pet.y,
+            self.pet.width,
+            self.pet.height,
+            screen.left,
+            screen.right,
+            screen.top,
+            screen.bottom,
+        )
 
     # ----------------------------------------------------------- persistence
     def _persist_state(self) -> None:
@@ -480,6 +544,7 @@ class GlitchApplication:
                 on_clear_memory=self._clear_memory,
                 reminders=self.reminders,
             )
+        macos.take_focus()
         self.settings_window.show()
         self.settings_window.raise_()
         self.settings_window.activateWindow()
@@ -493,6 +558,7 @@ class GlitchApplication:
         self.window.on_press = lambda pos: self.pet.begin_drag(pos.x(), pos.y())
         self.window.on_move = lambda pos: self.pet.drag_to(pos.x(), pos.y())
         self.window.on_release = self._on_release
+        self.window.on_exposed = self._tick_soon
         self.window.on_double_click = self._on_double_click
         self.window.on_context_menu = lambda pos: self.tray.menu.popup(pos)
 

@@ -6,9 +6,15 @@ painting in one place and follows the system light/dark setting.
 """
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass
 
 from PySide6.QtGui import QColor, QGuiApplication, QPalette
+
+
+# A point is 1/96 inch per pixel on Windows but exactly one pixel on macOS, so
+# the same visual size needs a different number there.
+BODY_POINT_SIZE = 13.0 if sys.platform == "darwin" else 9.5
 
 
 @dataclass(frozen=True)
