@@ -162,3 +162,12 @@ def test_the_prompt_opens_within_the_screen(chat_input):
     assert chat_input.x() >= 0
     chat_input.open_near(1915, 500, 0, 1920)
     assert chat_input.x() + chat_input.width() <= 1920
+
+
+def test_a_bubble_is_placed_before_it_is_shown(qt_gui_app):
+    bubble = ChatBubble()
+    visible_when_placed = []
+    bubble.on_layout = lambda: visible_when_placed.append(bubble.isVisible())
+    bubble.show_text("hello")
+    assert visible_when_placed == [False]
+    bubble.dismiss()

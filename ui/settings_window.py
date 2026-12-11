@@ -5,6 +5,7 @@ pet: sliders and toggles take effect immediately rather than on close.
 """
 from __future__ import annotations
 
+import sys
 from typing import Callable
 
 from PySide6.QtCore import Qt
@@ -41,6 +42,7 @@ from core.utils.logger import get_logger
 log = get_logger("settings")
 
 MODELS = ["gpt-4o-mini", "gpt-4o", "gpt-4.1-mini", "gpt-4.1"]
+START_LABEL = "Open at login" if sys.platform == "darwin" else "Start with Windows"
 
 
 def _slider(minimum: int, maximum: int, value: int) -> QSlider:
@@ -108,7 +110,7 @@ class SettingsWindow(QDialog):
         for key, label in (
             ("always_on_top", "Always on top"),
             ("click_through", "Click through"),
-            ("start_with_windows", "Start with Windows"),
+            ("start_with_windows", START_LABEL),
         ):
             box = QCheckBox()
             box.setChecked(bool(self.config.get(key)))
@@ -317,6 +319,10 @@ class SettingsWindow(QDialog):
         layout = QVBoxLayout(page)
 
         layout.addWidget(QLabel("Apps Glitch may open when asked"))
+        if sys.platform == "darwin":
+            hint = QLabel('Use the app\'s name, such as "Spotify", or a full path.')
+            hint.setStyleSheet("color: #888;")
+            layout.addWidget(hint)
         self.whitelist_table = QTableWidget(0, 2)
         self.whitelist_table.setHorizontalHeaderLabels(["Say this", "Runs this"])
         self.whitelist_table.setEditTriggers(QAbstractItemView.AllEditTriggers)
@@ -401,7 +407,7 @@ class SettingsWindow(QDialog):
         page = QWidget()
         form = QFormLayout(page)
 
-        scale = _slider(30, 400, int(float(self.config.get("pet_scale", 1.0)) * 100))
+        scale = _slider(30, 400, int(float(self.config.get("pet_scale")) * 100))
         scale_label = QLabel(f"{scale.value() / 100:.2f}x")
         scale.valueChanged.connect(
             lambda v: (
@@ -456,7 +462,7 @@ class SettingsWindow(QDialog):
 
             if not set_autostart(value):
                 QMessageBox.warning(
-                    self, APP_NAME, "Could not update the Windows startup entry."
+                    self, APP_NAME, "Could not update the startup entry."
                 )
 
     def _set_read_titles(self, enabled: bool) -> None:

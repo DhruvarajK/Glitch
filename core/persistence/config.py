@@ -16,7 +16,7 @@ CONFIG_VERSION = 2
 DEFAULTS: dict[str, Any] = {
     "version": CONFIG_VERSION,
     # Appearance
-    "pet_scale": 1.0,
+    "pet_scale": 0.55,
     "animation_speed": 1.0,
     # Window behaviour
     "always_on_top": True,

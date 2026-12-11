@@ -1,12 +1,13 @@
 """Central catalogue of animations, backed by the JSON manifest.
 
 The registry owns metadata for every animation and lazily decodes sprite
-sheets at the current display size, caching the result. A missing or broken
+sheets at the current display size, caching the most recently used. A missing or broken
 clip degrades to the fallback animation instead of crashing the runtime.
 """
 from __future__ import annotations
 
 import json
+from collections import OrderedDict
 from pathlib import Path
 
 from core.animation.animation_data import AnimationSpec, LoadedClip
@@ -17,6 +18,11 @@ from core.utils.logger import get_logger
 log = get_logger("animations")
 
 
+# Reactions are shown for seconds and then not again for a while, so only the
+# recent ones are worth their memory. Reloading one takes about 10 ms.
+MAX_CACHED_CLIPS = 8
+
+
 class AnimationRegistry:
     """Metadata lookup plus a size-aware sprite cache."""
 
@@ -25,13 +31,15 @@ class AnimationRegistry:
         manifest_path: Path | None = None,
         animations_dir: Path | None = None,
         target_height: int = 190,
+        pixel_ratio: float = 1.0,
     ) -> None:
         self.manifest_path = Path(manifest_path or ANIMATION_MANIFEST)
         self.animations_dir = Path(animations_dir or ANIMATIONS_DIR)
         self._target_height = max(8, int(target_height))
+        self._pixel_ratio = max(1.0, float(pixel_ratio))
         self._specs: dict[str, AnimationSpec] = {}
         self._mirrored_clips: set[str] = set()
-        self._cache: dict[str, LoadedClip] = {}
+        self._cache: OrderedDict[str, LoadedClip] = OrderedDict()
         self._broken: set[str] = set()
         self.fallback = "idle"
         self._load_manifest()
@@ -94,6 +102,7 @@ class AnimationRegistry:
         """Return decoded frames for a clip, loading it on first use."""
         cached = self._cache.get(clip_name)
         if cached is not None:
+            self._cache.move_to_end(clip_name)
             return cached
         if clip_name in self._broken:
             return self._fallback_clip(clip_name)
@@ -105,6 +114,7 @@ class AnimationRegistry:
                 clip_name,
                 self._target_height,
                 mirrored=clip_name in self._mirrored_clips,
+                pixel_ratio=self._pixel_ratio,
             )
         except (SpriteLoadError, OSError, KeyError, ValueError) as exc:
             log.error("Failed to load clip %r: %s", clip_name, exc)
@@ -112,6 +122,8 @@ class AnimationRegistry:
             return self._fallback_clip(clip_name)
 
         self._cache[clip_name] = loaded
+        while len(self._cache) > MAX_CACHED_CLIPS:
+            self._cache.popitem(last=False)
         return loaded
 
     def _fallback_clip(self, failed: str) -> LoadedClip:

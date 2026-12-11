@@ -4,11 +4,13 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from platformdirs import user_data_dir, user_log_dir
+from platformdirs import user_cache_dir, user_data_dir, user_log_dir
 
 APP_NAME = "Glitch"
 APP_ORG = "GlitchPet"
 APP_VERSION = "0.1.0"
+# Identifies the macOS app and its login item.
+BUNDLE_ID = "com.glitchpet.glitch"
 
 def _root_dir() -> Path:
     """Where the bundled assets live.
@@ -27,10 +29,13 @@ ASSETS_DIR = ROOT_DIR / "assets"
 ANIMATIONS_DIR = ASSETS_DIR / "animations"
 ICONS_DIR = ASSETS_DIR / "icons"
 SOUNDS_DIR = ASSETS_DIR / "sounds"
+# Small copies of the sprite sheets, present only in a packaged build.
+REDUCED_SPRITES_DIR = ASSETS_DIR / "sprites-reduced"
 ANIMATION_MANIFEST = ANIMATIONS_DIR / "animations.json"
 
 # User-writable locations. Never bundled into the executable.
 DATA_DIR = Path(user_data_dir(APP_NAME, APP_ORG, roaming=True))
+CACHE_DIR = Path(user_cache_dir(APP_NAME, APP_ORG))
 LOG_DIR = Path(user_log_dir(APP_NAME, APP_ORG))
 CONFIG_PATH = DATA_DIR / "config.json"
 DATABASE_PATH = DATA_DIR / "glitch.db"

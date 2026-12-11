@@ -1,4 +1,4 @@
-"""API key storage backed by the Windows Credential Manager.
+"""API key storage backed by Windows Credential Manager or the macOS Keychain.
 
 The key never touches config.json, the database or the log file. If the
 platform keyring is unavailable, an environment variable is accepted as a

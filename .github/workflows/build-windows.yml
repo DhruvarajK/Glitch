@@ -1,4 +1,4 @@
-name: Build Glitch for Windows
+name: Build Glitch
 
 on:
   push:
@@ -92,3 +92,56 @@ jobs:
           generate_release_notes: true
           fail_on_unmatched_files: true
 
+  # Runs second so that the release it adds its file to already exists.
+  build-macos:
+    name: Build Glitch.app
+    needs: build
+    runs-on: macos-latest # Apple silicon
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pyinstaller
+
+      # Validates the assets and runs the tests before building.
+      - name: Build Glitch
+        run: python scripts/build.py
+
+      # ditto keeps the symlinks and signature that a plain zip would break.
+      - name: Package app
+        run: ditto -c -k --keepParent dist/Glitch.app dist/Glitch-macOS.zip
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Glitch-macOS-${{ github.sha }}
+          path: dist/Glitch-macOS.zip
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Add to Continuous Release
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          prerelease: true
+          files: dist/Glitch-macOS.zip
+          fail_on_unmatched_files: true
+
+      - name: Add to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/Glitch-macOS.zip
+          fail_on_unmatched_files: true

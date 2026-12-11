@@ -1,7 +1,7 @@
 <div align="center">
   <img src="assets/icons/glitch.ico" width="128" height="128" alt="Glitch Desktop Pet Logo" />
   <h1>Glitch</h1>
-  <p><strong>A modular, production-grade Windows desktop pet featuring autonomous physics, zero-token local intent processing, and decoupled LLM intelligence.</strong></p>
+  <p><strong>A modular, production-grade desktop pet for Windows and macOS featuring autonomous physics, zero-token local intent processing, and decoupled LLM intelligence.</strong></p>
 
   <p>
     <a href="https://www.python.org/downloads/"><img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python Version" /></a>
@@ -11,6 +11,7 @@
     <a href="https://docs.pytest.org/"><img src="https://img.shields.io/badge/Tests-Pytest-0A9EDC?style=flat-square&logo=pytest&logoColor=white" alt="Pytest" /></a>
     <a href="https://pyinstaller.org/"><img src="https://img.shields.io/badge/Packaging-PyInstaller-2C2D72?style=flat-square&logo=python&logoColor=white" alt="PyInstaller" /></a>
     <img src="https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011-0078D6?style=flat-square&logo=windows&logoColor=white" alt="Windows Platform" />
+    <img src="https://img.shields.io/badge/Platform-macOS-000000?style=flat-square&logo=apple&logoColor=white" alt="macOS Platform" />
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-blue.svg?style=flat-square" alt="Apache-2.0 License" /></a>
   </p>
 </div>
@@ -43,7 +44,7 @@
 
 ## Overview
 
-Glitch is a lightweight, fully autonomous desktop companion engineered for Windows 10 and 11. It roams the desktop, reacts to user input and active workloads, manages productivity reminders, and provides natural conversational interactions when connected to an LLM provider.
+Glitch is a lightweight, fully autonomous desktop companion engineered for Windows 10 and 11 and for macOS. It roams the desktop, reacts to user input and active workloads, manages productivity reminders, and provides natural conversational interactions when connected to an LLM provider.
 
 Unlike conventional chatbot wrappers, Glitch is designed from the ground up as a native desktop entity. The simulation engine runs entirely locally and independently of external cloud services: without an internet connection or an API key, Glitch maintains its complete behavior tree, physics simulation, animation system, and local tool execution.
 
@@ -53,7 +54,7 @@ Unlike conventional chatbot wrappers, Glitch is designed from the ground up as a
 
 1. **Strict Engine Decoupling**: The core pet simulation (state machine, physics, animation decoding, desktop geometry) never depends on the AI subsystem. Network latency, API downtimes, or missing credentials will never block GUI rendering or physics updates.
 2. **Zero-Token Local Routing**: Common productivity requests (reminders, whitelisted application launching, productivity tracking, fact storage) are parsed and executed entirely offline with zero API calls.
-3. **Zero-Trust Security & Privacy**: Sensitive credentials are stored in Windows Credential Manager rather than plaintext configuration files. Process monitoring records only aggregate duration and broad categories without recording window titles or keystrokes unless explicitly enabled.
+3. **Zero-Trust Security & Privacy**: Sensitive credentials are stored in Windows Credential Manager or the macOS Keychain rather than plaintext configuration files. Process monitoring records only aggregate duration and broad categories without recording window titles or keystrokes unless explicitly enabled.
 4. **Strict Cost & Frequency Rationing**: Conversational and proactive triggers are governed by configurable cooldowns, quiet periods, and hard daily token/request ceilings.
 5. **High-DPI & Multi-Monitor Native**: Window geometry and coordinate transformations accommodate multi-monitor configurations, virtual desktop bounds, and per-monitor display scaling.
 
@@ -96,10 +97,10 @@ Unlike conventional chatbot wrappers, Glitch is designed from the ground up as a
 
 ### Autonomous Pet Engine & Physics
 
-- **State Machine**: Driven at a constant 30 Hz tick (`PHYSICS_HZ`). Transitions dynamically between states including `IDLE`, `WALK`, `SIT`, `SLEEP`, `FALL`, `DRAG`, `REACT`, and `THINK`.
+- **State Machine**: Ticks at 30 Hz while moving. Standing still, it waits for the next animation frame instead (about 12 Hz idle, 5 Hz asleep), and drops to 1 Hz when nothing of Glitch is visible. Transitions dynamically between states including `IDLE`, `WALK`, `SIT`, `SLEEP`, `FALL`, `DRAG`, `REACT`, and `THINK`.
 - **Personality & Mood Vector**: Evaluates an internal mood state (energy, curiosity, annoyance, sleepiness) to weight Markovian state decisions every few seconds.
 - **Physics Integration**: Simulates gravity, boundary collisions, drag acceleration, and floor-detection across primary and secondary display geometries.
-- **Window Platforms**: Open application windows are treated as one-way platforms. Glitch lands on a window's top edge, walks along it, rides it as it is moved, and falls back to the desktop once it walks off the end or the window closes, minimises or is covered. Enumeration is confined to `core/screen/desktop_windows.py`; the selection rules are pure geometry in `core/screen/platforms.py`. Disable via **Settings -> Behaviour -> Walk on windows**.
+- **Window Platforms**: Open application windows are treated as one-way platforms. Glitch lands on a window's top edge, walks along it, rides it as it is moved, and falls back to the desktop once it walks off the end or the window closes, minimises or is covered. Enumeration is confined to `core/screen/desktop_windows.py` and `core/screen/mac_windows.py`; the selection rules are pure geometry in `core/screen/platforms.py`. Disable via **Settings -> Behaviour -> Walk on windows**.
 
 ### Local Intent & Command Engine
 
@@ -110,7 +111,7 @@ Unlike conventional chatbot wrappers, Glitch is designed from the ground up as a
 
 ### Proactive Context Awareness
 
-- **Environmental Sensors**: Monitors active process metadata, system idle time via Windows user input hooks, battery states, and temporal thresholds (such as late-night hours).
+- **Environmental Sensors**: Monitors active process metadata, system idle time, battery states, and temporal thresholds (such as late-night hours).
 - **Proactive Rationing Engine**:
   - Minimum quiet interval between unprompted remarks (10 minutes default).
   - Individual trigger cooldowns to eliminate repetitive remarks.
@@ -160,11 +161,11 @@ The following commands are parsed locally via regex and rule engines. They incur
 
 ### Credential Isolation
 - API keys are never written to `config.json`, database tables, or application log files.
-- Keys are securely dispatched to and retrieved from the **Windows Credential Manager** via the `keyring` library (`KEYRING_SERVICE = "GlitchDesktopPet"`).
+- Keys are securely dispatched to and retrieved from the **Windows Credential Manager** or **macOS Keychain** via the `keyring` library (`KEYRING_SERVICE = "GlitchDesktopPet"`).
 
 ### Whitelisted Execution Architecture
 - The application launcher operates exclusively on an explicit whitelist defined in `Settings -> Actions`.
-- Process execution uses direct system path resolution (`subprocess.Popen`) without invoking shell interpreters (`shell=False`), preventing command injection.
+- Process execution uses direct system path resolution (`subprocess.Popen`, through `open -a` for macOS apps) without invoking shell interpreters (`shell=False`), preventing command injection.
 
 ### Privacy-Preserving Telemetry
 - By default, awareness monitoring evaluates only process executables and category classifications (e.g., `code_editor`, `browser`).
@@ -199,7 +200,7 @@ Glitch/
 │   └── application.py       # Central orchestrator and subsystem lifecycle manager
 ├── ui/
 │   ├── widgets/             # Reusable UI controls and styled components
-│   ├── autostart.py         # Windows Startup Registry integration
+│   ├── autostart.py         # Start at login: Windows registry, macOS launch agent
 │   ├── chat_bubble.py       # Frameless speech bubble with markdown rendering
 │   ├── pet_window.py        # Frameless alpha-channel pet rendering surface
 │   ├── settings_window.py   # Multi-tab configuration and budget interface
@@ -221,7 +222,7 @@ Glitch/
 
 ### Prerequisites
 
-- **Operating System**: Windows 10 or Windows 11 (64-bit)
+- **Operating System**: Windows 10 or 11 (64-bit), or macOS
 - **Python Runtime**: Python 3.10 or higher
 
 ### Development Setup
@@ -235,7 +236,8 @@ Glitch/
 2. **Initialize Virtual Environment**:
    ```bash
    python -m venv .venv
-   .venv\Scripts\activate
+   .venv\Scripts\activate         # Windows
+   source .venv/bin/activate      # macOS
    ```
 
 3. **Install Dependencies**:
@@ -249,9 +251,9 @@ Glitch/
    ```
 
 5. **Configure Credentials (Optional)**:
-   - Right-click the system tray icon and open **Settings**.
+   - Right-click the system tray icon (on macOS, click the menu bar icon) and open **Settings**.
    - Navigate to the **AI** tab and input your OpenAI API Key.
-   - The key is securely committed to the Windows Credential Manager.
+   - The key is securely committed to the Windows Credential Manager or macOS Keychain.
 
 ---
 
@@ -260,7 +262,7 @@ Glitch/
 All pet visuals utilize single-row sprite sheets exported from Aseprite accompanied by frame metadata JSON files.
 
 - **Manifest Declaration**: Registered inside `assets/animations/animations.json`. Each entry defines frame rate, loop policies, interruptibility, playback priorities, and optional chained animations.
-- **Lazy Runtime Loading**: Sprite sheets are decoded on-demand and scaled directly to the target logical resolution (`BASE_PET_HEIGHT = 190`), ensuring minimal resident memory footprint.
+- **Lazy Runtime Loading**: Sprite sheets are decoded on-demand and scaled to the target logical resolution (`BASE_PET_HEIGHT = 190` times the pet size, 0.55x by default), and only the most recently used are kept. A 512 px copy of each sheet is cached on first use (packaged builds ship with them), so the 2048 px originals are rarely decoded.
 - **Asset Integrity Verification**: Run the asset validation linter before committing new animations:
   ```bash
   python scripts/validate_assets.py
@@ -291,7 +293,7 @@ python -m pytest
 
 ## Packaging & Distribution
 
-Glitch includes an automated build pipeline utilizing PyInstaller to produce a self-contained executable.
+Glitch includes an automated build pipeline utilizing PyInstaller to produce a self-contained executable on Windows or an app bundle on macOS. Each has to be built on its own system.
 
 ```bash
 pip install pyinstaller
@@ -301,8 +303,11 @@ python scripts/build.py
 The build script executes asset verification and the full test suite before invoking `glitch.spec`. The resulting artifact is generated at:
 
 ```text
-dist/Glitch.exe
+dist/Glitch.exe     # Windows
+dist/Glitch.app     # macOS, for the architecture it was built on
 ```
+
+The macOS app is not notarized. A copy downloaded from the internet is blocked the first time it is opened; allow it under **System Settings -> Privacy & Security -> Open Anyway**.
 
 *Note: User-specific configuration files (`config.json`), local databases (`glitch.db`), and system logs are never bundled into the binary; they are initialized in user-space upon first execution.*
 
@@ -310,14 +315,22 @@ dist/Glitch.exe
 
 ## Data Locations
 
-Glitch adheres to standard Windows directory layouts:
+Glitch follows each system's standard directory layout:
 
-| Storage Type | Filesystem Path | Description |
+| Storage Type | Windows | macOS |
 | :--- | :--- | :--- |
-| **Configuration** | `%APPDATA%\GlitchPet\Glitch\config.json` | Application preferences, whitelist registry, awareness flags. |
-| **Database** | `%APPDATA%\GlitchPet\Glitch\glitch.db` | SQLite tables for persistent reminders, memory facts, activity metrics. |
-| **System Logs** | `%LOCALAPPDATA%\GlitchPet\Glitch\Logs\` | Rolling debug and application event logs. |
-| **API Credentials** | Windows Credential Manager | Encrypted storage under target identifier `GlitchDesktopPet`. |
+| **Configuration** | `%APPDATA%\GlitchPet\Glitch\config.json` | `~/Library/Application Support/Glitch/config.json` |
+| **Database** (reminders, memory, activity) | `%APPDATA%\GlitchPet\Glitch\glitch.db` | `~/Library/Application Support/Glitch/glitch.db` |
+| **System Logs** | `%LOCALAPPDATA%\GlitchPet\Glitch\Logs\` | `~/Library/Logs/Glitch/` |
+| **Sprite Cache** (safe to delete) | `%LOCALAPPDATA%\GlitchPet\Glitch\Cache\` | `~/Library/Caches/Glitch/` |
+| **API Credentials** (`GlitchDesktopPet`) | Windows Credential Manager | Keychain |
+
+### macOS notes
+
+- Glitch lives in the menu bar and has no Dock icon.
+- No privacy permission is needed. Window titles stay unavailable unless Screen Recording is granted to Glitch.
+- Glitch stays out of full-screen spaces.
+- Apps are approved in **Settings -> Actions** by name, such as `Spotify`.
 
 ---
 

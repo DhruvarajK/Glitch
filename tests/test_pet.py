@@ -254,3 +254,40 @@ def test_rescaling_keeps_the_pet_on_screen(pet):
     pet.update(DT)
     assert pet.x >= 0
     assert pet.y >= 0
+
+
+# --------------------------------------------------------------- idle cost
+def test_windows_are_not_read_while_standing_on_the_desktop(pet):
+    class Counting(FakePlatforms):
+        reads = 0
+
+        def platforms(self):
+            self.reads += 1
+            return super().platforms()
+
+    pet.platforms = Counting(Platform(1, Rect(0, 300, 1000, 300)))
+    advance(pet, 2)
+    assert pet.platforms.reads == 0
+    assert pet.y == pet.floor_y()
+
+    # Dropped from above, it has to look for something to land on.
+    pet.physics.body.set_position(pet.x, 0)
+    pet.physics.body.on_ground = False
+    advance(pet, 3)
+    assert pet.platforms.reads > 0
+    assert pet.y == 300 - pet.height
+
+
+def test_motion_is_reported_so_the_tick_can_slow_down(pet):
+    pet.behavior.paused = True
+    pet.enter_state(PetState.SITTING, force=True)
+    advance(pet, 0.5)
+    assert not pet.in_motion
+
+    pet.begin_drag(0, 0)
+    assert pet.in_motion
+    pet.end_drag()
+
+    pet.enter_state(PetState.IDLE, force=True)
+    pet.walk_to(pet.x + 200)
+    assert pet.in_motion

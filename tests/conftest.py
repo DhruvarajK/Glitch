@@ -16,6 +16,15 @@ def qt_gui_app():
     return app
 
 
+@pytest.fixture(scope="session", autouse=True)
+def sprite_cache(tmp_path_factory):
+    """Keeps the suite out of the real user's cache directory."""
+    from core.animation import sprite_loader
+
+    sprite_loader.CACHE_DIR = tmp_path_factory.mktemp("cache")
+    return sprite_loader.CACHE_DIR
+
+
 @pytest.fixture()
 def registry(qt_gui_app):
     from core.animation.registry import AnimationRegistry

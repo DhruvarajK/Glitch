@@ -7,10 +7,11 @@ from __future__ import annotations
 
 from typing import Callable
 
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtGui import QPainter, QPixmap
 from PySide6.QtWidgets import QWidget
 
+from core.utils import macos
 from core.utils.logger import get_logger
 
 log = get_logger("window")
@@ -34,11 +35,14 @@ class PetWindow(QWidget):
         self.on_release: Callable[[QPoint], None] | None = None
         self.on_double_click: Callable[[QPoint], None] | None = None
         self.on_context_menu: Callable[[QPoint], None] | None = None
+        self.on_exposed: Callable[[], None] | None = None
 
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WA_AlwaysStackOnTop, True)
         self.setAttribute(Qt.WA_ShowWithoutActivating, True)
         self.setAttribute(Qt.WA_NoSystemBackground, True)
+        # macOS otherwise hides tool windows whenever another app is in front.
+        self.setAttribute(Qt.WA_MacAlwaysShowToolWindow, True)
         self.setCursor(Qt.OpenHandCursor)
         self._apply_flags()
 
@@ -76,6 +80,32 @@ class PetWindow(QWidget):
     def click_through(self) -> bool:
         return self._click_through
 
+    # ----------------------------------------------------------- visibility
+    def setVisible(self, visible: bool) -> None:  # noqa: N802
+        super().setVisible(visible)
+        if not visible:
+            return
+        macos.float_on_desktop(self, on_top=self._always_on_top)
+        handle = self.windowHandle()
+        if handle is not None:
+            handle.installEventFilter(self)
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802
+        if event.type() == QEvent.Expose and self.exposed and self.on_exposed:
+            self.on_exposed()
+        return super().eventFilter(watched, event)
+
+    @property
+    def exposed(self) -> bool:
+        """False when nothing of Glitch is on screen: covered, or display off.
+
+        Only macOS reports this; elsewhere a shown window counts as seen.
+        """
+        if not macos.IS_MACOS:
+            return True
+        handle = self.windowHandle()
+        return handle is None or handle.isExposed()
+
     # --------------------------------------------------------------- render
     def render_frame(self, pixmap: QPixmap, x: float, y: float) -> None:
         """Update sprite and position in one step, repainting only if needed."""
@@ -85,7 +115,7 @@ class PetWindow(QWidget):
 
         self._pixmap = pixmap
         if resized:
-            self.resize(pixmap.size())
+            self.resize(pixmap.deviceIndependentSize().toSize())
         if moved:
             self.move(int(x), int(y))
         if changed or resized:
@@ -96,6 +126,8 @@ class PetWindow(QWidget):
             return
         painter = QPainter(self)
         painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        # The sprite is the whole window, so there is nothing to blend with.
+        painter.setCompositionMode(QPainter.CompositionMode_Source)
         painter.drawPixmap(0, 0, self._pixmap)
 
     # ---------------------------------------------------------- hit testing
@@ -103,10 +135,11 @@ class PetWindow(QWidget):
         """Clicks landing on transparent pixels should not grab the pet."""
         if self._pixmap is None:
             return False
-        if not self._pixmap.rect().contains(pos):
+        pixel = (pos.toPointF() * self._pixmap.devicePixelRatio()).toPoint()
+        if not self._pixmap.rect().contains(pixel):
             return False
         image = self._pixmap.toImage()
-        return image.pixelColor(pos).alpha() >= _ALPHA_HIT_THRESHOLD
+        return image.pixelColor(pixel).alpha() >= _ALPHA_HIT_THRESHOLD
 
     # ---------------------------------------------------------------- input
     def mousePressEvent(self, event) -> None:  # noqa: N802

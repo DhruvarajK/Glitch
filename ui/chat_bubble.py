@@ -11,6 +11,7 @@ re-wrap and clip against the edges of the bubble.
 from __future__ import annotations
 
 import math
+from typing import Callable
 
 from PySide6.QtCore import QPoint, QRectF, Qt, QTimer
 from PySide6.QtGui import (
@@ -25,6 +26,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QWidget
 
+from core.utils import macos
 from ui import theme
 
 # Bubble geometry, in logical pixels.
@@ -52,6 +54,9 @@ class ChatBubble(QWidget):
         self._text = ""
         self._tail_below = False  # True when the bubble sits under the pet
         self._tail_x = 0.0
+        # Called once the size for new text is known, so it can be positioned
+        # before it is seen rather than on the next tick.
+        self.on_layout: Callable[[], None] | None = None
 
         self.setWindowFlags(
             Qt.FramelessWindowHint
@@ -64,9 +69,10 @@ class ChatBubble(QWidget):
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WA_ShowWithoutActivating, True)
         self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WA_MacAlwaysShowToolWindow, True)
 
         font = QFont()
-        font.setPointSizeF(9.5)
+        font.setPointSizeF(theme.BODY_POINT_SIZE)
         self.setFont(font)
 
         self._document = QTextDocument()
@@ -89,6 +95,8 @@ class ChatBubble(QWidget):
             return
         self._text = text
         self._layout_text()
+        if self.on_layout:
+            self.on_layout()
         if not self.isVisible():
             self.show()
         self.update()
@@ -108,6 +116,11 @@ class ChatBubble(QWidget):
         """Let a sticky bubble start its dismissal countdown."""
         if self.isVisible() and self._text:
             self.show_text(self._text)
+
+    def setVisible(self, visible: bool) -> None:  # noqa: N802 (Qt naming)
+        super().setVisible(visible)
+        if visible:
+            macos.float_on_desktop(self)
 
     def dismiss(self) -> None:
         self._hide_timer.stop()
@@ -155,9 +168,6 @@ class ChatBubble(QWidget):
         screen_bottom: float,
     ) -> None:
         """Place the bubble relative to the pet, kept inside the given screen."""
-        if not self.isVisible():
-            return
-
         pet_center = pet_x + pet_width / 2
         x = pet_center - self.width() / 2
         y = pet_y - self.height() + TAIL_HEIGHT + SHADOW - GAP

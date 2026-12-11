@@ -5,6 +5,7 @@ the pet and to the exit command.
 """
 from __future__ import annotations
 
+import sys
 from typing import Callable
 
 from PySide6.QtGui import QAction, QIcon
@@ -127,6 +128,10 @@ class TrayController:
             self.on_toggle_visibility(self.action_show.text().startswith("Show"))
 
     def _on_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
+        if sys.platform == "darwin":
+            # There, any click opens the menu and is reported here as well.
+            # Acting on it would un-hide Glitch just for opening the menu.
+            return
         if reason == QSystemTrayIcon.DoubleClick and self.on_chat:
             self.on_chat()
         elif reason == QSystemTrayIcon.Trigger and self.on_toggle_visibility:

@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from core.utils import macos
 from ui import theme
 
 WIDTH = 340
@@ -94,7 +95,7 @@ class GrowingTextEdit(QPlainTextEdit):
         self.setPlaceholderText("Say something to Glitch...")
 
         font = QFont()
-        font.setPointSizeF(9.5)
+        font.setPointSizeF(theme.BODY_POINT_SIZE)
         self.setFont(font)
 
         self.textChanged.connect(self.height_changed)
@@ -142,12 +143,13 @@ class ChatInput(QWidget):
             Qt.FramelessWindowHint | Qt.Tool | Qt.WindowStaysOnTopHint
         )
         self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WA_MacAlwaysShowToolWindow, True)
         self.setFixedWidth(WIDTH)
 
         self.field = GrowingTextEdit(self)
         self.field.setStyleSheet("QPlainTextEdit { background: transparent; border: none; }")
         self.field.submitted.connect(self._submit)
-        self.field.dismissed.connect(self.hide)
+        self.field.dismissed.connect(self._dismiss)
         self.field.height_changed.connect(self._reflow)
 
         self.send_button = SendButton(self)
@@ -211,6 +213,7 @@ class ChatInput(QWidget):
         self._anchor_bottom = int(y) + self.height()
         self.move(left, int(y))
         self._apply_colours()
+        macos.take_focus(remember=True)
         self.show()
         self.raise_()
         self.activateWindow()
@@ -222,7 +225,17 @@ class ChatInput(QWidget):
         self.field.clear()
         if text:
             self._on_submit(text)
+        self._dismiss()
+
+    def _dismiss(self) -> None:
+        """Close at the user's request, and give the keyboard back."""
         self.hide()
+        macos.return_focus()
+
+    def setVisible(self, visible: bool) -> None:  # noqa: N802
+        super().setVisible(visible)
+        if visible:
+            macos.float_on_desktop(self)
 
     def event(self, event) -> bool:
         # Clicking away dismisses the prompt rather than leaving it floating.
